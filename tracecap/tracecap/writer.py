@@ -18,6 +18,16 @@ import pathlib
 import time
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    """Write every byte, tolerating short writes (os.write may write < len)."""
+    view = memoryview(data)
+    while view:
+        n = os.write(fd, view)
+        if n <= 0:  # pragma: no cover - defensive
+            raise OSError("os.write made no progress")
+        view = view[n:]
+
+
 class Sink:
     def __init__(self, session_dir: str | os.PathLike) -> None:
         self.dir = pathlib.Path(session_dir)
@@ -75,7 +85,7 @@ class Sink:
         self.ensure()
         fd = os.open(str(self.events_path), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
         try:
-            os.write(fd, text.encode("utf-8"))
+            _write_all(fd, text.encode("utf-8"))
         finally:
             os.close(fd)
 
@@ -87,7 +97,7 @@ class Sink:
         spill = self.dir / f"events.spill.{os.getpid()}.jsonl"
         fd = os.open(str(spill), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
         try:
-            os.write(fd, text.encode("utf-8"))
+            _write_all(fd, text.encode("utf-8"))
         finally:
             os.close(fd)
 

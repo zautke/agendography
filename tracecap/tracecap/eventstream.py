@@ -59,6 +59,12 @@ def _headers(env) -> dict:
 
 def _append(path: pathlib.Path, obj: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Sink may hold sensitive verbatim content; keep it private even if Plane 2
+    # creates the session dir before Plane 1 does.
+    try:
+        os.chmod(path.parent, 0o700)
+    except OSError:
+        pass
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
 
@@ -89,7 +95,9 @@ def stream(base: str, session_id: str, env, seen: set, out: pathlib.Path) -> int
         with urllib.request.urlopen(req, timeout=None) as resp:
             buf: list[str] = []
             for raw in resp:
-                line = raw.decode("utf-8", "replace").rstrip("\n")
+                # SSE line terminators may be LF, CR, or CRLF — strip all so a
+                # trailing \r can't break blank-line boundary detection.
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
                 if line == "":  # event boundary
                     payload = "\n".join(s[5:].lstrip() for s in buf if s.startswith("data:"))
                     buf = []
