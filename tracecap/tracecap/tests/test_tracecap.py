@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Stdlib-only verification suite for tracecap. No pytest, runs anywhere.
+
+Exercises the entrypoint as a real subprocess plus the library directly, all
+against a throwaway TRACE_DIR / CLAUDE_HOME — never the live session sink.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+HOOKS_DIR = pathlib.Path(__file__).resolve().parents[2]   # .../platform/claude/hooks
+ENTRY = HOOKS_DIR / "trace_entry.py"
+sys.path.insert(0, str(HOOKS_DIR))
+
+_failures: list[str] = []
+
+
+def check(name: str, cond: bool, detail: str = "") -> None:
+    status = "PASS" if cond else "FAIL"
+    print(f"[{status}] {name}" + (f" — {detail}" if detail and not cond else ""))
+    if not cond:
+        _failures.append(name)
+
+
+def run_entry(payload: dict, env_extra: dict) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    env.update(env_extra)
+    return subprocess.run(
+        [sys.executable, str(ENTRY)],
+        input=json.dumps(payload).encode("utf-8"),
+        capture_output=True, env=env, timeout=60,
+    )
+
+
+def read_events(sink_session: pathlib.Path) -> list[dict]:
+    p = sink_session / "events.jsonl"
+    if not p.exists():
+        return []
+    return [json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+
+# ---------------------------------------------------------------------------
+
+def test_envelope_verbatim(tmp: pathlib.Path) -> None:
+    sid = "sess-env"
+    trace_dir = tmp / "traces"
+    prompt = "héllo — verbatim ✅ {\"nested\":true}\nsecond line"
+    payload = {"session_id": sid, "hook_event_name": "UserPromptSubmit",
+               "cwd": "/x", "prompt": prompt}
+    cp = run_entry(payload, {"TRACE_DIR": str(trace_dir)})
+    evs = read_events(trace_dir / sid)
+    hook_evs = [e for e in evs if e["source"] == "hook"]
+    check("envelope: exit 0", cp.returncode == 0, str(cp.returncode))
+    check("envelope: stdout empty", cp.stdout == b"", repr(cp.stdout))
+    check("envelope: one hook line", len(hook_evs) == 1, str(len(hook_evs)))
+    check("envelope: verbatim prompt",
+          bool(hook_evs) and hook_evs[0]["raw"]["prompt"] == prompt)
+    check("envelope: indexed event name",
+          bool(hook_evs) and hook_evs[0]["event"] == "UserPromptSubmit")
+
+
+def test_tailer(tmp: pathlib.Path) -> None:
+    sid = "sess-tail"
+    trace_dir = tmp / "traces"
+    proj = tmp / "proj"
+    proj.mkdir(parents=True, exist_ok=True)
+    transcript = proj / f"{sid}.jsonl"
+    lines = [json.dumps({"type": "assistant", "uuid": f"u{i}"}) for i in range(3)]
+    transcript.write_text("\n".join(lines) + "\n" + '{"type":"partial","uuid":"u3"', encoding="utf-8")
+
+    payload = {"session_id": sid, "hook_event_name": "PostToolUse", "cwd": "/x",
+               "tool_name": "Bash", "transcript_path": str(transcript)}
+    run_entry(payload, {"TRACE_DIR": str(trace_dir)})
+    evs = read_events(trace_dir / sid)
+    tail = [e for e in evs if e["source"] == "tail"]
+    check("tailer: 3 complete lines shipped", len(tail) == 3, str(len(tail)))
+    check("tailer: partial held back",
+          all(e["raw"].get("type") != "partial" for e in tail))
+
+    # complete the partial line + add one more, then re-run -> resume, no dup
+    with open(transcript, "a", encoding="utf-8") as f:
+        f.write("}\n" + json.dumps({"type": "assistant", "uuid": "u4"}) + "\n")
+    run_entry(payload, {"TRACE_DIR": str(trace_dir)})
+    evs2 = read_events(trace_dir / sid)
+    tail2 = [e for e in evs2 if e["source"] == "tail"]
+    uuids = [e["raw"].get("uuid") for e in tail2]
+    check("tailer: resume ships new lines", set(uuids) >= {"u0", "u3", "u4"}, str(uuids))
+    check("tailer: no duplicate u0", uuids.count("u0") == 1, str(uuids))
+    check("tailer: seq strictly increasing",
+          [e["seq"] for e in evs2] == sorted(e["seq"] for e in evs2))
+
+
+def test_subagent_discovery(tmp: pathlib.Path) -> None:
+    sid = "sess-sub"
+    trace_dir = tmp / "traces"
+    proj = tmp / "proj2"
+    (proj / sid / "subagents").mkdir(parents=True, exist_ok=True)
+    transcript = proj / f"{sid}.jsonl"
+    transcript.write_text(json.dumps({"type": "assistant", "uuid": "m0"}) + "\n", encoding="utf-8")
+    sub = proj / sid / "subagents" / "agent-aaa.jsonl"
+    sub.write_text(json.dumps({"type": "user", "isSidechain": True, "uuid": "s0"}) + "\n", encoding="utf-8")
+
+    payload = {"session_id": sid, "hook_event_name": "SubagentStop", "cwd": "/x",
+               "reason": "done", "transcript_path": str(transcript)}
+    run_entry(payload, {"TRACE_DIR": str(trace_dir)})
+    evs = read_events(trace_dir / sid)
+    sub_tail = [e for e in evs if e.get("tail_source", "").startswith("subagents/")]
+    check("subagent: sidechain discovered & tailed", len(sub_tail) == 1, str(len(sub_tail)))
+
+
+def test_concurrency(tmp: pathlib.Path) -> None:
+    sid = "sess-conc"
+    trace_dir = tmp / "traces"
+    env = dict(os.environ); env["TRACE_DIR"] = str(trace_dir)
+    procs = []
+    for i in range(20):
+        payload = {"session_id": sid, "hook_event_name": "PreToolUse",
+                   "cwd": "/x", "tool_name": f"T{i}"}
+        procs.append(subprocess.Popen(
+            [sys.executable, str(ENTRY)], stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env))
+    for i, p in enumerate(procs):
+        p.communicate(json.dumps({"session_id": sid, "hook_event_name": "PreToolUse",
+                                  "cwd": "/x", "tool_name": f"T{i}"}).encode("utf-8"))
+    evs = read_events(trace_dir / sid)
+    hooks = [e for e in evs if e["source"] == "hook"]
+    seqs = sorted(e["seq"] for e in hooks)
+    check("concurrency: all 20 lines present", len(hooks) == 20, str(len(hooks)))
+    check("concurrency: seqs contiguous 1..20", seqs == list(range(1, 21)), str(seqs))
+
+
+def test_rewrite(tmp: pathlib.Path) -> None:
+    sid = "sess-rw"
+    trace_dir = tmp / "traces"
+    proj = tmp / "proj3"; proj.mkdir(parents=True, exist_ok=True)
+    transcript = proj / f"{sid}.jsonl"
+    transcript.write_text("\n".join(json.dumps({"type": "assistant", "uuid": f"a{i}"}) for i in range(4)) + "\n",
+                          encoding="utf-8")
+    payload = {"session_id": sid, "hook_event_name": "PostToolUse", "cwd": "/x",
+               "transcript_path": str(transcript)}
+    run_entry(payload, {"TRACE_DIR": str(trace_dir)})
+    # shrink -> simulate compaction rewrite
+    transcript.write_text(json.dumps({"type": "summary", "uuid": "c0"}) + "\n", encoding="utf-8")
+    run_entry(payload, {"TRACE_DIR": str(trace_dir)})
+    evs = read_events(trace_dir / sid)
+    markers = [e for e in evs if e["event"] == "trace.rewrite_detected"]
+    check("rewrite: detection marker emitted", len(markers) >= 1, str(len(markers)))
+    check("rewrite: prior lines retained",
+          any(e["raw"].get("uuid") == "a0" for e in evs if e["source"] == "tail"))
+
+
+def test_sweep(tmp: pathlib.Path) -> None:
+    sid = "sess-sweep"
+    home = tmp / "home"; (home).mkdir(parents=True, exist_ok=True)
+    trace_dir = tmp / "traces"
+    enc = "-x"
+    pdir = home / "projects" / enc
+    (pdir / sid / "subagents").mkdir(parents=True, exist_ok=True)
+    (pdir / sid / "tool-results").mkdir(parents=True, exist_ok=True)
+    transcript = pdir / f"{sid}.jsonl"
+    transcript.write_text(json.dumps({"type": "assistant", "uuid": "m"}) + "\n", encoding="utf-8")
+    (pdir / sid / "subagents" / "agent-a.jsonl").write_text('{"uuid":"s"}\n', encoding="utf-8")
+    (pdir / sid / "subagents" / "agent-a.meta.json").write_text('{"agentType":"Plan","toolUseId":"t1"}', encoding="utf-8")
+    (pdir / sid / "tool-results" / "r1.txt").write_text("big output", encoding="utf-8")
+    (pdir / f"{sid}.ccr-tip.json").write_text('{"eventId":"m"}', encoding="utf-8")
+    (home / "plans").mkdir(exist_ok=True)
+    (home / "plans" / "plan.md").write_text("# plan", encoding="utf-8")
+    (home / "sessions").mkdir(exist_ok=True)
+    (home / "sessions" / "607.json").write_text(json.dumps({"sessionId": sid, "version": "2.1.197", "entrypoint": "remote_mobile", "pid": 607}), encoding="utf-8")
+    (home / "shell-snapshots").mkdir(exist_ok=True)
+    (home / "shell-snapshots" / "snap.sh").write_text("export X=1", encoding="utf-8")
+    (home / "CLAUDE.md").write_text("memory", encoding="utf-8")
+
+    payload = {"session_id": sid, "hook_event_name": "SessionEnd", "cwd": "/x",
+               "reason": "clear", "transcript_path": str(transcript)}
+    run_entry(payload, {"TRACE_DIR": str(trace_dir), "CLAUDE_HOME": str(home)})
+
+    sink = trace_dir / sid
+    raw = sink / "raw"
+    man_path = sink / "manifest.json"
+    check("sweep: manifest written", man_path.exists())
+    if not man_path.exists():
+        return
+    man = json.loads(man_path.read_text())
+    expected = [
+        "raw/transcript.jsonl", "raw/subagents/agent-a.jsonl",
+        "raw/subagents/agent-a.meta.json", "raw/tool-results/r1.txt",
+        "raw/ccr-tip.json", "raw/plans/plan.md", "raw/sessions/607.json",
+        "raw/shell-snapshots/snap.sh", "raw/CLAUDE.md",
+    ]
+    sinks = {f["sink"] for f in man["files"]}
+    for e in expected:
+        check(f"sweep: copied {e}", e in sinks)
+    check("sweep: no errors", man["errors"] == [], str(man["errors"]))
+    check("sweep: version from sessions json", man["claude_code_version"] == "2.1.197")
+    check("sweep: subagent count", man["counts"].get("subagents") == 1, str(man["counts"]))
+    # sha256 integrity for transcript
+    import hashlib
+    want = hashlib.sha256((raw / "transcript.jsonl").read_bytes()).hexdigest()
+    got = next((f.get("sha256") for f in man["files"] if f["sink"] == "raw/transcript.jsonl"), None)
+    check("sweep: sha256 matches", want == got)
+
+
+def test_non_block(tmp: pathlib.Path) -> None:
+    trace_dir = tmp / "traces"
+    env = dict(os.environ); env["TRACE_DIR"] = str(trace_dir)
+    # malformed JSON
+    cp = subprocess.run([sys.executable, str(ENTRY)], input=b"{not json",
+                        capture_output=True, env=env, timeout=30)
+    check("nonblock: malformed -> exit 0", cp.returncode == 0)
+    check("nonblock: malformed -> empty stdout", cp.stdout == b"")
+    # valid payload but missing transcript file
+    payload = {"session_id": "sess-missing", "hook_event_name": "PostToolUse",
+               "cwd": "/x", "transcript_path": str(tmp / "nope.jsonl")}
+    cp2 = run_entry(payload, {"TRACE_DIR": str(trace_dir)})
+    check("nonblock: missing transcript -> exit 0", cp2.returncode == 0)
+    check("nonblock: missing transcript -> empty stdout", cp2.stdout == b"")
+
+
+def main() -> int:
+    tests = [
+        test_envelope_verbatim, test_tailer, test_subagent_discovery,
+        test_concurrency, test_rewrite, test_sweep, test_non_block,
+    ]
+    for t in tests:
+        with tempfile.TemporaryDirectory() as d:
+            print(f"\n=== {t.__name__} ===")
+            try:
+                t(pathlib.Path(d))
+            except Exception as exc:  # noqa: BLE001
+                check(f"{t.__name__}: no exception", False, repr(exc))
+    print("\n" + ("ALL PASSED" if not _failures else f"FAILURES: {_failures}"))
+    return 1 if _failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

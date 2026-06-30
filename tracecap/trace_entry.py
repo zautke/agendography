@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""tracecap hook entrypoint — registered on every Claude Code hook event.
+
+Pure observer: reads the hook JSON payload on stdin, records a normalized event,
+opportunistically tails the live transcript + sub-agent sidechains, and on
+SessionEnd performs the full verbatim sweep. It NEVER blocks the session — the
+whole body is wrapped so that any error (or even a missing sink) results in a
+clean ``exit 0`` with no decision JSON on stdout.
+
+Wire it in settings.json on SessionStart, UserPromptSubmit, PreToolUse,
+PostToolUse, Notification, Stop, SubagentStop, PreCompact and SessionEnd
+(matcher "*"). Only events verified to exist on the running version should be
+registered; unknown event names are handled generically if they ever fire.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+# Make the bundled package importable regardless of cwd / symlink layout.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# Events after which the transcript/sidechains may have advanced.
+TAIL_EVENTS = {
+    "UserPromptSubmit", "PostToolUse", "Notification",
+    "Stop", "SubagentStop", "PreCompact", "SessionEnd",
+}
+
+
+def _read_payload() -> dict | None:
+    raw = sys.stdin.read()
+    if not raw or not raw.strip():
+        return None
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def main() -> int:
+    try:
+        from tracecap import config, schema, writer, tailer, poacher
+    except Exception:
+        return 0  # package missing/broken -> never disturb the session
+
+    try:
+        cfg = config.Config()
+        if not cfg.enable:
+            return 0
+
+        payload = _read_payload()
+        if payload is None:
+            return 0
+
+        session_id = payload.get("session_id") or "unknown-session"
+        event = payload.get("hook_event_name")
+        sink = writer.Sink(cfg.session_dir(session_id))
+
+        with sink.lock() as acquired:
+            if acquired:
+                state = sink.load_state()
+                state["seq"] = state.get("seq", 0) + 1
+                env = schema.build_hook_envelope(payload, state["seq"], cfg)
+                sink.append(schema.serialize(env))
+                if event in TAIL_EVENTS:
+                    tailer.pull_all(sink, state, payload, cfg)
+                sink.save_state(state)
+            else:
+                # Could not lock in time: spill rather than hang.
+                env = schema.build_hook_envelope(payload, -1, cfg)
+                sink.append_spill(schema.serialize(env))
+
+        if event == "PreCompact":
+            poacher.precompact_snapshot(sink, payload, cfg)
+
+        if event == "SessionEnd":
+            poacher.sweep(sink, payload, cfg)
+
+    except Exception:
+        # Observation must never break the session.
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
