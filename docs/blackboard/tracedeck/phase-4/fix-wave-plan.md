@@ -28,3 +28,9 @@ Consolidated + deduped from 4 reviewer findings. Author: Orchestrator. Owner dir
 ## Deferred to POST-V1 (documented, not this wave)
 - Full REST-paginated backlog + SSE-live-only redesign (perf option c) — bounded-window fix covers V1.
 - realpathSync symlink check on artifacts (not exploitable under current write model).
+
+## Fix-wave outcome (2026-07-07)
+All 3 lanes verified + committed (0a4c7ff). Server 25 tests green (was 19), tracecap suite green + live capture intact, web build clean, metrics now populate (0→claude_code_token_usage_tokens_total present; full 8/8 activity-dependent, confirm in TRC-006). fix-server-notes.md not written (agent ended before notes) — code deliverables verified on disk regardless.
+
+## PRE-PUSH GATE (Med2 history half — MUST run before first push of feat/tracedeck)
+Working-tree + tip fixtures are synthetic (0a4c7ff). Real session traces still exist in the blob history of commit 888bf22 (apps/tracedeck/server/test/fixtures/legacy/*). Branch is unpushed + local, so exposure is nil today. Before ANY push: scrub those blobs from history (git filter-repo --path apps/tracedeck/server/test/fixtures --replace-text, or rebase-amend 888bf22 to the synthetic fixtures). This is a hard gate owned by whoever first pushes; TRC-005 must confirm it's satisfied or explicitly deferred-with-no-push.
