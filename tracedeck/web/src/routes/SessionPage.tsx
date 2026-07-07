@@ -6,6 +6,8 @@ import { Inspector } from "../components/Inspector/Inspector";
 import { MarkerTimeline } from "../components/MarkerTimeline/MarkerTimeline";
 import { ActivityStrip } from "../components/ActivityStrip/ActivityStrip";
 import { Waterfall } from "../components/Waterfall/Waterfall";
+import { useScopedSessionStream } from "../lib/sessionStream";
+import { USE_MOCK } from "../lib/bootstrap";
 
 type ViewMode = "lanes" | "timeline";
 
@@ -27,10 +29,19 @@ export function SessionPage() {
   const onBackAgent = useCallback(() => setAgentStack((stack) => stack.slice(0, -1)), []);
   const onCloseAgent = useCallback(() => setAgentStack([]), []);
 
+  // Computed before any early return — hooks below must run unconditionally.
+  const sessionKey = rawKey ? decodeURIComponent(rawKey) : "";
+
+  // Owns the one scoped /api/stream connection for this session (QG1 fix —
+  // an unscoped connection replays every session's history on every
+  // connect; this hook pins every other known session at its current
+  // cursor first, see sessionStream.ts). Skipped in mock mode, where
+  // startMockStream already feeds this session's store directly.
+  useScopedSessionStream(sessionKey, Boolean(rawKey) && !USE_MOCK);
+
   if (!rawKey) {
     return <div className="p-6 text-[13px] text-[var(--color-text-tertiary)]">Invalid session.</div>;
   }
-  const sessionKey = decodeURIComponent(rawKey);
   const topAgentToolUseId = agentStack[agentStack.length - 1] ?? null;
 
   return (

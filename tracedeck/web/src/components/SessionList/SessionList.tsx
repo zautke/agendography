@@ -1,12 +1,17 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useSessionListState } from "../../stores/hooks";
 import { getSessionStore } from "../../stores/registry";
+import { sessionListStore } from "../../stores/sessionListStore";
 import { makeSessionKey } from "../../lib/sessionKey";
+import { fetchSessionSummaries } from "../../lib/sessionsApi";
+import { USE_MOCK } from "../../lib/bootstrap";
 import type { SessionSummary } from "../../types/dashEvent";
 import { Badge } from "../shared/Badge";
 import { StatusDot } from "../shared/StatusDot";
 import { formatClock } from "../../lib/time";
+
+const POLL_INTERVAL_MS = 4000;
 
 function projectNameOf(cwd: string | null): string {
   if (!cwd) return "unknown";
@@ -26,6 +31,39 @@ export function SessionList() {
   // loop. Derive the array with useMemo instead, keyed on the Map reference.
   const bySessionKey = useSessionListState((s) => s.bySessionKey);
   const navigate = useNavigate();
+
+  // This page needs only session metadata (live badges, counts) — it must
+  // not hold the full /api/stream firehose open just to show a list
+  // (QG1 finding). Poll the REST companion instead; SessionPage owns the
+  // scoped SSE connection for whichever one session is actually being
+  // viewed (sessionStream.ts). Skipped in mock mode, where startMockStream
+  // already owns sessionListStore and there is no real server to poll.
+  useEffect(() => {
+    if (USE_MOCK) return;
+    let cancelled = false;
+    let timer: number | undefined;
+
+    function poll(): void {
+      void fetchSessionSummaries()
+        .then((sessions) => {
+          if (cancelled) return;
+          sessionListStore.getState().setSessions(1, sessions);
+          sessionListStore.getState().setConnectionStatus("live");
+        })
+        .catch(() => {
+          if (!cancelled) sessionListStore.getState().setConnectionStatus("error");
+        })
+        .finally(() => {
+          if (!cancelled) timer = window.setTimeout(poll, POLL_INTERVAL_MS);
+        });
+    }
+
+    poll();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, []);
 
   const sorted = useMemo(() => {
     return Array.from(bySessionKey.values()).sort((a, b) => {
