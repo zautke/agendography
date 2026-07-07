@@ -277,3 +277,92 @@ disk now with 191 lines matching the verified code). None of this is part of the
 fix-wave commit (`0a4c7ff`)/tip (`a81c688`) under review, and per this task's
 instructions I did not edit either settings.json or product code — noting its
 existence for whoever handles the working-tree state next, not as a Phase 4 finding.
+
+---
+
+## Addendum — two pre-existing items raised by FIX-SERVER, ruled on independently
+
+### A. SSE `id:` namespace overlap between `manifest` and `event`/`marker` frames
+
+**Classification: MINOR, and benign — not a real reconnect/dedup hazard, on two
+independent grounds, both independently verified:**
+
+1. **Structurally safe even if used as a resume cursor.** Read `sse.ts`'s `onManifest`:
+   the manifest frame's `seq` is `state.lastSeq` — literally copied from the session's
+   own already-established event high-water mark, never an independently-incremented
+   value of its own. A manifest frame therefore never "occupies" a seq slot that isn't
+   also the seq of a real, already-emitted event. Even in the hazard scenario (a client
+   resumes the events channel using a manifest frame's id as its cursor), it resumes
+   from exactly the same point as the last actually-emitted event — it can never cause
+   skipping of an event that wasn't already delivered, because there's no seq value a
+   manifest frame could contribute that isn't already claimed by a real event at or
+   before it.
+2. **Dormant today regardless.** Grepped `server/src`, `server/test`, and `web/src` for
+   `Last-Event-ID` / `lastEventId`: the only hit is a comment in `sse.ts` and a mock
+   fixture string in `mockFixtures.ts` — **zero actual implementation**. `parseSince` in
+   `sse.ts` only reads the `since` query parameter; nothing anywhere calls
+   `c.req.header("Last-Event-ID")`. `web/src/lib/sse.ts` opens a bare
+   `new EventSource("/api/stream")` with no query string and no manual cursor tracking.
+   So today, every reconnect (browser auto-retry or app remount) triggers a fresh
+   `since`-less connection — full backlog per session, now bounded to `MAX_EVENTS` by
+   the P1a/P1b fix — not a `Last-Event-ID`-driven resume. The shared id-namespace can't
+   be exploited as a hazard today because nothing reads it for that purpose.
+
+**Real gap worth inheriting into TRC-005 (not this finding, a different, previously
+undocumented one):** `sse-protocol.md` §1-2 explicitly commits to native `EventSource`
+reconnect being honored via the `Last-Event-ID` header ("Standard EventSource reconnect
+also works... the browser's own Last-Event-ID header is honored first") — this is
+currently **unimplemented**, not just untested. Recommend TRC-005 either (a) wires up
+server-side `Last-Event-ID` header handling to match the documented contract, or (b)
+amends `sse-protocol.md` to mark that path as not-yet-built, so the contract doc and the
+code agree. Does not block this gate — it's a pre-existing protocol-vs-implementation
+gap, not a fix-wave regression, and the bounded-replay fallback (P1a/P1b) means today's
+actual behavior is merely sub-optimal (full bounded resend on reconnect), not incorrect.
+
+### B. `pnpm run lint` failure on `test/*.test.ts` + whether the gate command covers lint
+
+Verified independently, not taken from FIX-SERVER's notes:
+
+- **Does `check` run lint?** Read `apps/tracedeck/package.json`:
+  `"check": "pnpm --filter server run typecheck && pnpm --filter server run test && pnpm --filter server run build && pnpm --filter web run typecheck && pnpm --filter web run build"`
+  — **no lint invocation anywhere in this chain.** Confirmed by reading the script
+  text directly, not inferring it.
+- **Does the checklist promise lint is covered?** `docs/blackboard/tracedeck/phase-2/task-dag.md:93`,
+  item 3: *"`pnpm build` + typecheck + lint clean, TS strict. One command (Integration
+  Engineer's `pnpm check`), zero disabled lints/tests as workaround (CLAUDE.md
+  binding)."* — this is a genuine, real discrepancy: the checklist's own item 3
+  explicitly says the one command (`pnpm check`) should cover lint too, and the
+  implemented `check` script does not attempt lint at all. Not fabricated — read both
+  sides directly.
+- **Is the lint failure itself pre-existing (not a fix-wave regression)?** Ran
+  `pnpm run lint` in `server/` myself: fails with 4 parsing errors, one per test file —
+  `adapter.test.ts`, `sessions.test.ts`, `sse.test.ts`, **and `tailer.test.ts`** — all
+  the identical `"parserOptions.project" ... file was not found in any of the provided
+  project(s)` error, because `tsconfig.json`'s `include` is `["src"]` only, and
+  `eslint.config.js`'s `parserOptions.project` points at that same `tsconfig.json`.
+  **`tailer.test.ts` is untouched by `0a4c7ff`/`a81c688`** (absent from both commits'
+  diffs) yet fails identically — direct, independent proof the gap is structural
+  (the `tsconfig.json` include list), predates the fix wave, and is not something the
+  two new fix-wave test files (`sse.test.ts`, `sessions.test.ts`) introduced.
+- **Web side, for completeness:** ran `pnpm run lint` in `web/` myself — clean, 0
+  errors, 1 pre-existing informational warning (TanStack Virtual / React Compiler
+  memoization note in `Lane.tsx`), matching `phase-3/web-notes.md`'s prior claim.
+
+**Ruling:** genuine, pre-existing item-3 gate gap, confirmed on both halves (the `check`
+command doesn't run lint at all, and server lint is broken for every test file via a
+tsconfig-include gap that predates this phase). **Does not block this gate** — it's not
+a fix-wave regression and not a MAJOR/CRITICAL correctness or security defect. **Inherit
+into TRC-005's 12-item checklist as an open item:** either (a) add
+`pnpm --filter server run lint && pnpm --filter web run lint` to the `check` script to
+match task-dag.md's original commitment, and (b) fix the tsconfig/eslint gap — add
+`test` to `tsconfig.json`'s `include` (simplest, if `test/` should type-check under the
+same strict settings) or give ESLint a separate `parserOptions.project` for `test/**`
+that does — before claiming "lint clean" as satisfied for tracedeck.
+
+### Updated overall verdict
+
+Both items above are **MINOR / administrative**, independently confirmed pre-existing
+(not introduced by the fix wave), and **do not change the gate outcome**. Overall
+verdict stands: **PASS — zero unresolved MAJOR/CRITICAL findings, Phase 5 unblocked.**
+Both items are recorded above as explicit open items for TRC-005 to inherit rather than
+silently drop.
