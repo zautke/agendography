@@ -38,7 +38,7 @@ export const DashEvent = z.object({
   schemaV: z.literal(1),
   sink: z.enum(["tracecap", "legacy"]),
   sessionId: z.string(),
-  seq: z.number().int(),
+  seq: z.number().int().min(0),
   ts: z.string(),
   kind: z.enum(["hook", "line", "marker", "stream"]),
   event: z.string().nullable(),

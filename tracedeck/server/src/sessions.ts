@@ -36,6 +36,17 @@ interface SessionState {
 
 const ROOT_LINEAGE = { id: null, depth: 0, parentToolUseId: null } as const;
 
+/** Bounded ring window per session, mirroring the web client's own
+ *  `MAX_EVENTS` cap (web/src/stores/sessionStore.ts) — server-side history was
+ *  previously unbounded (perf-findings.md Finding 2: ~450MB RSS holding every
+ *  event ever tailed, for every session, forever). Evicted events remain
+ *  addressable by seq only if still on disk — /raw?seq= has no disk-fallback
+ *  (routes.ts reads seqIndex only), so an evicted seq now returns the existing
+ *  404 "seq not seen" path rather than stale/incorrect data. Building a
+ *  disk-refetch fallback is out of scope here (same POST-V1 boundary as full
+ *  REST-paginated backlog, fix-wave-plan.md). */
+export const MAX_EVENTS = 6000;
+
 export class SessionRegistry extends EventEmitter {
   private sessions = new Map<string, SessionState>();
   private watchers: FSWatcher[] = [];
@@ -179,7 +190,7 @@ export class SessionRegistry extends EventEmitter {
       raw: { synthesized: true },
     };
     state.lastSeq = marker.seq;
-    state.history.push(marker);
+    this.pushHistory(state, marker);
     this.emit("event", marker);
     this.emit("session-list-changed");
   }
@@ -220,7 +231,8 @@ export class SessionRegistry extends EventEmitter {
       .filter((x): x is LegacyEnvelope => x !== null);
     const merged = mergeLegacyEnvelopes(eventEnvs, controlEnvs);
     for (const env of merged) {
-      this.recordAndEmit(state, legacyToDashEvent(env));
+      const dashEvent = legacyToDashEvent(env);
+      if (dashEvent) this.recordAndEmit(state, dashEvent);
     }
   }
 
@@ -229,7 +241,8 @@ export class SessionRegistry extends EventEmitter {
     for (const line of events.poll().lines) {
       const rec = parseTracecapLine(line.text);
       if (!rec) continue;
-      this.recordAndEmit(state, tracecapToDashEvent(rec));
+      const dashEvent = tracecapToDashEvent(rec);
+      if (dashEvent) this.recordAndEmit(state, dashEvent);
     }
     for (const line of stream.poll().lines) {
       const lineNo = state.streamLineNo++;
@@ -249,7 +262,18 @@ export class SessionRegistry extends EventEmitter {
     if (state.cwd === null && dashEvent.cwd) state.cwd = dashEvent.cwd;
     if (state.startedAt === null) state.startedAt = dashEvent.ts;
     state.seqIndex.set(dashEvent.seq, dashEvent.raw);
-    state.history.push(dashEvent);
+    this.pushHistory(state, dashEvent);
     this.emit("event", dashEvent);
+  }
+
+  /** Appends to the session's bounded ring (MAX_EVENTS) and prunes the
+   *  seqIndex entry for whatever falls out of the window, so history and
+   *  seqIndex stay in lockstep — perf-findings.md Finding 2. */
+  private pushHistory(state: SessionState, dashEvent: DashEvent): void {
+    state.history.push(dashEvent);
+    while (state.history.length > MAX_EVENTS) {
+      const evicted = state.history.shift();
+      if (evicted !== undefined) state.seqIndex.delete(evicted.seq);
+    }
   }
 }

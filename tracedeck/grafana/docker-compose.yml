@@ -14,6 +14,11 @@ services:
       GF_SECURITY_ALLOW_EMBEDDING: "true"
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      # Claude Code's OTel exporter defaults to delta temporality; Prometheus's
+      # OTLP receiver only accepts cumulative unless this experimental flag is
+      # set (image's run-prometheus.sh already reads PROMETHEUS_EXTRA_ARGS).
+      # See docs/blackboard/tracedeck/phase-4/correctness-findings.md Finding 3.
+      PROMETHEUS_EXTRA_ARGS: "--enable-feature=otlp-deltatocumulative"
     volumes:
       - ./provisioning/dashboards:/otel-lgtm/grafana/conf/provisioning/dashboards:ro
     restart: unless-stopped

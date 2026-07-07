@@ -265,6 +265,65 @@ def test_sweep(tmp: pathlib.Path) -> None:
     check("sweep: sha256 matches", want == got)
 
 
+def test_spill_seq_rewrite(tmp: pathlib.Path) -> None:
+    """M1 (correctness-findings.md #2): a spilled (lock-timeout) event's
+    sentinel seq=-1 must be rewritten to a real, monotonic seq when
+    merge_spills() folds it back in, and .offsets.json must advance past it
+    -- otherwise the event is permanently invisible to any `seq>since`
+    dashboard reconnect filter. Also pins the ordering guarantee: spills are
+    re-stamped by ascending envelope ts, not by which pid's spill file
+    happens to sort first alphabetically."""
+    from tracecap import writer as writer_mod
+
+    sid = "sess-spill"
+    trace_dir = tmp / "traces"
+    sink = writer_mod.Sink(trace_dir / sid)
+    sink.ensure()
+
+    # One normal, locked+sequenced append (mirrors a real hook firing) so
+    # the merge must continue the seq counter, not start it from scratch.
+    with sink.lock() as acquired:
+        check("spill-test: setup lock acquired", acquired)
+        state = sink.load_state()
+        state["seq"] = state.get("seq", 0) + 1
+        env = {"v": 1, "ts": "2026-07-07T10:00:00.000001+00:00", "seq": state["seq"],
+               "session_id": sid, "event": "PreToolUse"}
+        sink.append(json.dumps(env, separators=(",", ":")) + "\n")
+        sink.save_state(state)
+
+    # Two spilled (lock-timeout) events in two different pid files, filed in
+    # an order that's the REVERSE of their capture ts -- proves the merge
+    # sorts by ts, not by filename/pid or append order.
+    spill_b = {"v": 1, "ts": "2026-07-07T10:00:02.000000+00:00", "seq": -1,
+               "session_id": sid, "event": "PostToolUse", "tool_name": "B"}
+    spill_a = {"v": 1, "ts": "2026-07-07T10:00:01.000000+00:00", "seq": -1,
+               "session_id": sid, "event": "PostToolUse", "tool_name": "A"}
+    sink.append_spill(json.dumps(spill_b, separators=(",", ":")) + "\n")  # this pid's file
+    (sink.dir / "events.spill.999999.jsonl").write_text(
+        json.dumps(spill_a, separators=(",", ":")) + "\n", encoding="utf-8")
+
+    merged = sink.merge_spills()
+    check("spill: two lines merged", merged == 2, str(merged))
+    check("spill: spill files removed after merge",
+          list(sink.dir.glob("events.spill.*.jsonl")) == [])
+
+    lines = [json.loads(ln) for ln in sink.events_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    seqs = [e["seq"] for e in lines]
+    check("spill: no seq=-1 remains", all(s != -1 for s in seqs), str(seqs))
+    check("spill: all seq positive", all(s > 0 for s in seqs), str(seqs))
+    check("spill: all seq unique", len(set(seqs)) == len(seqs), str(seqs))
+    check("spill: seq strictly monotonic", seqs == sorted(seqs), str(seqs))
+
+    by_tool = {e["tool_name"]: e["seq"] for e in lines if e["event"] == "PostToolUse"}
+    check("spill: both spilled events present", set(by_tool) == {"A", "B"}, str(by_tool))
+    check("spill: ordering guarantee -- earlier ts (A) got the lower seq",
+          by_tool.get("A", 0) < by_tool.get("B", 0), str(by_tool))
+
+    state_after = json.loads(sink.state_path.read_text(encoding="utf-8"))
+    check(".offsets.json seq advanced past merged lines",
+          state_after["seq"] == max(seqs), str(state_after))
+
+
 def test_non_block(tmp: pathlib.Path) -> None:
     trace_dir = tmp / "traces"
     env = dict(os.environ); env["TRACE_DIR"] = str(trace_dir)
@@ -285,7 +344,8 @@ def main() -> int:
     tests = [
         test_envelope_verbatim, test_tailer, test_subagent_discovery,
         test_encode_cwd_windows_fallback, test_subagent_lineage,
-        test_concurrency, test_rewrite, test_sweep, test_non_block,
+        test_concurrency, test_rewrite, test_sweep, test_spill_seq_rewrite,
+        test_non_block,
     ]
     for t in tests:
         with tempfile.TemporaryDirectory() as d:

@@ -15,6 +15,16 @@ import { DashEvent } from "../src/types.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixturesDir = path.join(here, "fixtures", "legacy");
 
+/** legacyToDashEvent/tracecapToDashEvent now return `DashEvent | null` (min1 +
+ *  M1 guards). None of the fixtures/inline records below are expected to be
+ *  rejected — this narrows the type for the rest of each test after asserting
+ *  that expectation. */
+function expectNotNull<T>(value: T | null): T {
+  expect(value).not.toBeNull();
+  if (value === null) throw new Error("expected a non-null DashEvent");
+  return value;
+}
+
 function readLines(sessionId: string, file: string): string[] {
   return readFileSync(path.join(fixturesDir, sessionId, file), "utf8")
     .split("\n")
@@ -27,7 +37,7 @@ describe("legacy adapter — worked examples (adapter-schema.md §3, real data)"
       '{"trace_v":1,"rec":"marker","seq":2,"session_id":"dd5c43dc-3158-4d91-bacc-24a1457ba1fa","captured_at":"2026-07-04T02:13:26Z","marker":"reconcile","note":"global_sweep"}';
     const env = parseLegacyLine(line, "events");
     expect(env).not.toBeNull();
-    const dashEvent = legacyToDashEvent(env as LegacyEnvelope);
+    const dashEvent = expectNotNull(legacyToDashEvent(env as LegacyEnvelope));
     expect(dashEvent).toMatchObject({
       schemaV: 1,
       sink: "legacy",
@@ -49,7 +59,7 @@ describe("legacy adapter — worked examples (adapter-schema.md §3, real data)"
   it("3.2 transcript line with isSidechain:true: string raw is parsed, lineage hoisted from source", () => {
     const line = String.raw`{"trace_v":1,"rec":"line","seq":69,"session_id":"dd5c43dc-3158-4d91-bacc-24a1457ba1fa","captured_at":"2026-07-04T02:21:44Z","source":{"kind":"subagent","path":"C:\\subagents\\agent-adotnet-sota-8c44baf33ed0f5aa.jsonl","offset":0,"len":2583,"agent_id":"adotnet-sota-8c44baf33ed0f5aa","spawn_depth":1,"parent_tool_use_id":null},"raw":"{\"parentUuid\":null,\"isSidechain\":true,\"type\":\"user\",\"uuid\":\"b7c30c91-8214-4cd9-b5db-3c144566b628\",\"cwd\":\"C:\\\\Users\\\\me\\\\dev\\\\harness\",\"slug\":\"use-kb-prime-use-superpowers-shiny-shannon\"}","idx":{"type":"user","uuid":"b7c30c91-8214-4cd9-b5db-3c144566b628","parentUuid":null,"slug":"use-kb-prime-use-superpowers-shiny-shannon","isSidechain":true}}`;
     const env = parseLegacyLine(line, "events");
-    const dashEvent = legacyToDashEvent(env as LegacyEnvelope);
+    const dashEvent = expectNotNull(legacyToDashEvent(env as LegacyEnvelope));
 
     expect(dashEvent.kind).toBe("line");
     expect(dashEvent.event).toBe("user");
@@ -75,7 +85,7 @@ describe("legacy adapter — worked examples (adapter-schema.md §3, real data)"
     const pre =
       '{"trace_v":1,"rec":"control","seq":1978,"session_id":"dd5c43dc-3158-4d91-bacc-24a1457ba1fa","captured_at":"2026-07-04T07:25:19Z","event":"PreToolUse","permission_mode":"bypassPermissions","raw":{"session_id":"dd5c43dc-3158-4d91-bacc-24a1457ba1fa","cwd":"C:\\\\Users\\\\me\\\\dev\\\\harness\\\\client","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"vite.config.ts"},"tool_use_id":"toolu_01EvKVnjCZKNPCVuibvHx4UZ"}}';
     const env = parseLegacyLine(pre, "control");
-    const dashEvent = legacyToDashEvent(env as LegacyEnvelope);
+    const dashEvent = expectNotNull(legacyToDashEvent(env as LegacyEnvelope));
 
     expect(dashEvent).toMatchObject({
       kind: "hook",
@@ -93,7 +103,7 @@ describe("legacy adapter — worked examples (adapter-schema.md §3, real data)"
     const line =
       '{"trace_v":1,"rec":"control","seq":9187,"session_id":"dd5c43dc-3158-4d91-bacc-24a1457ba1fa","captured_at":"2026-07-05T20:51:40Z","event":"SessionEnd","reason":"prompt_input_exit","raw":{"session_id":"dd5c43dc-3158-4d91-bacc-24a1457ba1fa","cwd":"C:\\\\Users\\\\me\\\\dev\\\\harness","prompt_id":"2cfb22d5-be3a-4171-af39-cb2982ef935a","hook_event_name":"SessionEnd","reason":"prompt_input_exit"}}';
     const env = parseLegacyLine(line, "control");
-    const dashEvent = legacyToDashEvent(env as LegacyEnvelope);
+    const dashEvent = expectNotNull(legacyToDashEvent(env as LegacyEnvelope));
     expect(dashEvent.kind).toBe("hook");
     expect(dashEvent.event).toBe("SessionEnd");
     expect(dashEvent.cwd).toBe("C:\\Users\\me\\dev\\harness");
@@ -139,7 +149,10 @@ describe("legacy adapter — real fixture data (dd5c43dc, has a subagent source)
     expect(controlEnvs.length).toBe(controlLines.length);
 
     const merged = mergeLegacyEnvelopes(eventEnvs, controlEnvs);
-    const dashEvents = merged.map(legacyToDashEvent);
+    const dashEvents = merged.map(legacyToDashEvent).filter((e): e is DashEvent => e !== null);
+    // Sanity check: every real fixture record has a valid session_id and a
+    // non-negative seq, so the min1/M1 guards above should reject nothing here.
+    expect(dashEvents.length).toBe(merged.length);
 
     for (const e of dashEvents) {
       expect(() => DashEvent.parse(e)).not.toThrow();
@@ -180,7 +193,7 @@ describe("tracecap adapter", () => {
       source: "hook",
       raw: { tool_name: "Read" },
     };
-    const dashEvent = tracecapToDashEvent(env);
+    const dashEvent = expectNotNull(tracecapToDashEvent(env));
     expect(dashEvent).toMatchObject({
       sink: "tracecap",
       kind: "hook",
@@ -208,7 +221,7 @@ describe("tracecap adapter", () => {
       parent_tool_use_id: "toolu_01X",
       raw: { type: "assistant", uuid: "u-1", parentUuid: "u-0", isSidechain: true, slug: "s" },
     };
-    const dashEvent = tracecapToDashEvent(env);
+    const dashEvent = expectNotNull(tracecapToDashEvent(env));
     expect(dashEvent.kind).toBe("line");
     expect(dashEvent.event).toBe("assistant");
     expect(dashEvent.agent).toEqual({ id: "abc123", depth: 1, parentToolUseId: "toolu_01X" });
@@ -237,7 +250,7 @@ describe("tracecap adapter", () => {
       source: "tracecap",
       raw: {},
     };
-    const dashEvent = tracecapToDashEvent(env);
+    const dashEvent = expectNotNull(tracecapToDashEvent(env));
     expect(dashEvent.kind).toBe("marker");
     expect(dashEvent.agent).toEqual({ id: null, depth: 0, parentToolUseId: null });
   });

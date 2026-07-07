@@ -44,22 +44,46 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
     const since = parseSince(c.req.query("since") ?? null);
 
     return streamSSE(c, async (stream) => {
+      // C1 fix (correctness-findings.md Finding 1): the backlog loop below
+      // reads each session's history live, at the moment the loop reaches
+      // that session — not a snapshot taken at connect time. A live event for
+      // a not-yet-reached session used to land in `state.history` (visible to
+      // that session's later backlog read) AND get queued by a separate
+      // "live buffer" listener, so it was flushed twice under the same SSE
+      // `id:` (sink:sessionId:seq). Fixed by (a) a single listener registered
+      // once, for the whole connection lifetime — never unregistered and
+      // re-registered mid-stream, which also closes a distinct gap where an
+      // event landing between an `off`/`on` swap would've been dropped — and
+      // (b) a `sentIds` dedup set consulted by every write path, so no id is
+      // ever flushed twice regardless of which path (backlog vs. live) reaches
+      // it first.
+      const sentIds = new Set<string>();
       const writeDashEvent = async (e: DashEvent): Promise<void> => {
+        const id = `${e.sink}:${e.sessionId}:${e.seq}`;
+        if (sentIds.has(id)) return;
+        sentIds.add(id);
         await stream.writeSSE({
           event: e.kind === "marker" ? "marker" : "event",
-          id: `${e.sink}:${e.sessionId}:${e.seq}`,
+          id,
           data: JSON.stringify(e),
         });
       };
 
-      // Buffer events emitted while catch-up is still being written, so
-      // nothing is lost or double-sent across the seam (sse-protocol.md §3.4:
-      // no protocol-visible seam between replayed and live).
+      // Buffer live events until backlog replay finishes, so nothing arriving
+      // mid-catch-up is lost (sse-protocol.md §3.4: no protocol-visible seam
+      // between replayed and live) — `sentIds` above then guarantees whichever
+      // path (this buffer's flush, or the backlog read itself) reaches a given
+      // id first is the only one that actually sends it.
+      let buffering = true;
       const liveBuffer: DashEvent[] = [];
-      const bufferEvent = (e: DashEvent): void => {
-        liveBuffer.push(e);
+      const onLiveEvent = (e: DashEvent): void => {
+        if (buffering) {
+          liveBuffer.push(e);
+        } else {
+          void writeDashEvent(e).catch(() => undefined);
+        }
       };
-      registry.on("event", bufferEvent);
+      registry.on("event", onLiveEvent);
 
       await stream.writeSSE({ event: "session-list", data: sessionListPayload(registry) });
 
@@ -75,14 +99,12 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
         }
       }
 
-      registry.off("event", bufferEvent);
+      buffering = false;
       for (const e of liveBuffer) {
         if (!stream.aborted) await writeDashEvent(e);
       }
+      liveBuffer.length = 0;
 
-      const onLiveEvent = (e: DashEvent): void => {
-        void writeDashEvent(e).catch(() => undefined);
-      };
       const onSessionListChanged = (): void => {
         void stream.writeSSE({ event: "session-list", data: sessionListPayload(registry) }).catch(() => undefined);
       };
@@ -96,7 +118,6 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
           .catch(() => undefined);
       };
 
-      registry.on("event", onLiveEvent);
       registry.on("session-list-changed", onSessionListChanged);
       registry.on("manifest", onManifest);
 

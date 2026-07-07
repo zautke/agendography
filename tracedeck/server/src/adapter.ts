@@ -99,9 +99,24 @@ export function mergeLegacyEnvelopes(
   return merged;
 }
 
-export function legacyToDashEvent(envelope: LegacyEnvelope): DashEvent {
+/** Returns null (does not throw) for a record this adapter refuses to turn
+ *  into a DashEvent: a missing/non-string session_id (min1 — `String(undefined)`
+ *  would otherwise coerce to the literal "undefined") or a negative seq (M1 —
+ *  a corrupt/sentinel seq, e.g. tracecap's spill placeholder). Both are logged
+ *  and skipped rather than silently manufacturing a malformed DashEvent. */
+export function legacyToDashEvent(envelope: LegacyEnvelope): DashEvent | null {
   const env = envelope.record;
   const kind = envelope.rec === "control" ? "hook" : envelope.rec;
+
+  if (envelope.seq < 0) {
+    console.warn(`[tracedeck] adapter: skipping legacy record with negative seq ${envelope.seq} (rec=${envelope.rec})`);
+    return null;
+  }
+  const sessionId = asString(env.session_id);
+  if (sessionId === null) {
+    console.warn(`[tracedeck] adapter: skipping legacy record with missing/invalid session_id (rec=${envelope.rec}, seq=${envelope.seq})`);
+    return null;
+  }
 
   // §0 finding 3: raw is a JSON-encoded string for rec:"line", a native object
   // for rec:"control". rec:"marker" carries no inner `raw` key at all — the
@@ -162,7 +177,7 @@ export function legacyToDashEvent(envelope: LegacyEnvelope): DashEvent {
   return DashEvent.parse({
     schemaV: 1,
     sink: "legacy",
-    sessionId: String(env.session_id),
+    sessionId,
     seq: envelope.seq,
     ts: asString(env.captured_at) ?? new Date().toISOString(),
     kind,
@@ -185,9 +200,24 @@ export function parseTracecapLine(text: string): Record<string, unknown> | null 
   return parseJsonLine(text);
 }
 
-export function tracecapToDashEvent(env: Record<string, unknown>): DashEvent {
+/** Returns null (does not throw) for the same two cases as legacyToDashEvent
+ *  above: missing/non-string session_id (min1), or negative seq (M1 — this is
+ *  the concrete sentinel this guards against: tracecap's spill placeholder
+ *  `seq:-1`, written by trace_entry.py when the sink lock can't be acquired). */
+export function tracecapToDashEvent(env: Record<string, unknown>): DashEvent | null {
   const sourceKind = env.source; // "hook" | "tail" | "tracecap"
   const kind = sourceKind === "hook" ? "hook" : sourceKind === "tail" ? "line" : "marker";
+
+  const seq = asNumber(env.seq) ?? 0;
+  if (seq < 0) {
+    console.warn(`[tracedeck] adapter: skipping tracecap record with negative seq ${seq} (source=${String(sourceKind)})`);
+    return null;
+  }
+  const sessionId = asString(env.session_id);
+  if (sessionId === null) {
+    console.warn(`[tracedeck] adapter: skipping tracecap record with missing/invalid session_id (seq=${seq})`);
+    return null;
+  }
 
   const raw = env.raw ?? {};
 
@@ -222,8 +252,8 @@ export function tracecapToDashEvent(env: Record<string, unknown>): DashEvent {
   return DashEvent.parse({
     schemaV: 1,
     sink: "tracecap",
-    sessionId: String(env.session_id),
-    seq: asNumber(env.seq) ?? 0,
+    sessionId,
+    seq,
     ts: asString(env.ts) ?? new Date().toISOString(),
     kind,
     event,

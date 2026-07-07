@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "session_id": "22f1bd9b-3827-4b23-ac95-a582b68bf1fe",
-  "project_hash": "C--Users-me-dev-harness",
-  "transcript_path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe.jsonl",
-  "session_dir": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe",
+  "project_hash": "C--Users-devuser-dev-proj-b",
+  "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-5093.jsonl",
+  "session_dir": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b",
   "created_at": "2026-07-06T23:08:30Z",
   "last_sync_at": "2026-07-07T06:47:47Z",
   "last_reconcile_at": "2026-07-07T06:47:47Z",
@@ -11,7 +11,7 @@
   "sources": {
     "session": {
       "kind": "session",
-      "path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe.jsonl",
+      "path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-5095.jsonl",
       "offset": 1429337,
       "lines": 415,
       "last_size": 1429337,
@@ -26,7 +26,7 @@
     },
     "agent-a86d7987da06cf5b1": {
       "kind": "subagent",
-      "path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe\\subagents\\agent-a86d7987da06cf5b1.jsonl",
+      "path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-5096.jsonl",
       "offset": 55006,
       "lines": 15,
       "last_size": 55006,
@@ -41,7 +41,7 @@
     },
     "agent-a7633f80e33ef1af2": {
       "kind": "subagent",
-      "path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe\\subagents\\agent-a7633f80e33ef1af2.jsonl",
+      "path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-5097.jsonl",
       "offset": 0,
       "lines": 0,
       "last_size": 0,
@@ -53,7 +53,7 @@
     },
     "agent-ae837e6597f57c0c8": {
       "kind": "subagent",
-      "path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe\\subagents\\agent-ae837e6597f57c0c8.jsonl",
+      "path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-5098.jsonl",
       "offset": 0,
       "lines": 0,
       "last_size": 0,
@@ -65,7 +65,7 @@
     },
     "agent-a257d536637bd561f": {
       "kind": "subagent",
-      "path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe\\subagents\\agent-a257d536637bd561f.jsonl",
+      "path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-5099.jsonl",
       "offset": 0,
       "lines": 0,
       "last_size": 0,
@@ -77,7 +77,7 @@
     },
     "agent-a7c271bde2c27eecb": {
       "kind": "subagent",
-      "path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe\\subagents\\agent-a7c271bde2c27eecb.jsonl",
+      "path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-5100.jsonl",
       "offset": 0,
       "lines": 0,
       "last_size": 0,
@@ -89,7 +89,7 @@
     },
     "agent-a03f6e81d2eecf59f": {
       "kind": "subagent",
-      "path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe\\subagents\\agent-a03f6e81d2eecf59f.jsonl",
+      "path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-5101.jsonl",
       "offset": 0,
       "lines": 0,
       "last_size": 0,
@@ -101,7 +101,7 @@
     },
     "agent-a5390a4ce588f8fa7": {
       "kind": "subagent",
-      "path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe\\subagents\\agent-a5390a4ce588f8fa7.jsonl",
+      "path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-5102.jsonl",
       "offset": 0,
       "lines": 0,
       "last_size": 0,
@@ -114,57 +114,17 @@
   },
   "agents": {
     "a86d7987da06cf5b1": {
-      "agentType": "fork",
-      "description": "Verify Claude Code hooks schema SOTA",
-      "toolUseId": "toolu_01BHpkVt9LUnbiRm73tRmwUw",
+      "agentType": "synthetic-agentType-5103",
+      "description": "synthetic-description-5104",
+      "toolUseId": "synthetic-toolUseId-5105",
       "spawnDepth": 1,
       "resolvedModel": null,
       "parent_agent_id": null,
-      "transcript_path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe\\subagents\\agent-a86d7987da06cf5b1.jsonl"
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-5106.jsonl"
     }
   },
   "artifacts": {
-    "artifacts/subagents-meta/agent-a86d7987da06cf5b1.meta.json": {
-      "sha256": "94b92b319ee0dc4a36b5c31ddd7023df573732d999f5ef25b27de1a8deb4409f",
-      "bytes": 174,
-      "origin": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\22f1bd9b-3827-4b23-ac95-a582b68bf1fe\\subagents\\agent-a86d7987da06cf5b1.meta.json",
-      "kind": "agent-meta",
-      "captured_at": "2026-07-07T06:21:46Z"
-    },
-    "artifacts/history.slice.jsonl": {
-      "sha256": "5e2b99361e61eb981a84abd6d39d20bbdcea68857817bb96d167d6d26d8b0f00",
-      "bytes": 1205,
-      "origin": "C:\\Users\\me\\.claude\\history.jsonl",
-      "kind": "history-slice",
-      "captured_at": "2026-07-07T06:21:46Z"
-    },
-    "artifacts/memory/evidence-gated-subagent-workflow.md": {
-      "sha256": "ab82729a9fbf45d39b308f315ecb4523d3907c713c8e88c9a84ed2fb7ddfc99e",
-      "bytes": 1346,
-      "origin": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\memory\\evidence-gated-subagent-workflow.md",
-      "kind": "memory",
-      "captured_at": "2026-07-07T06:21:46Z"
-    },
-    "artifacts/memory/forgeagent-studio-build.md": {
-      "sha256": "e624c241c1e739c70e49501dc06c78635216738663d53d0c4c7d375fd82c3642",
-      "bytes": 1470,
-      "origin": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\memory\\forgeagent-studio-build.md",
-      "kind": "memory",
-      "captured_at": "2026-07-07T06:21:46Z"
-    },
-    "artifacts/memory/MEMORY.md": {
-      "sha256": "5bcdcd5bf0884592610554f80d51fc37c5693b4517c9dfe419926be3c09847d3",
-      "bytes": 461,
-      "origin": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\memory\\MEMORY.md",
-      "kind": "memory",
-      "captured_at": "2026-07-07T06:21:46Z"
-    },
-    "artifacts/memory/stale-config-findings.md": {
-      "sha256": "ab93ecfa0ca7f2afba771f82f65f181f082eeafd146ee6077dfb215eb3b953c3",
-      "bytes": 2733,
-      "origin": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-harness\\memory\\stale-config-findings.md",
-      "kind": "memory",
-      "captured_at": "2026-07-07T06:21:46Z"
-    }
+    "synthetic": true,
+    "note": "sanitized-freeform-artifacts-5107"
   }
 }

@@ -1,11 +1,10 @@
-const GRAFANA_PORT = 12300;
-const METRICS_UID = "tracedeck-metrics";
-const TRACES_UID = "tracedeck-traces";
+const GRAFANA_PORT = import.meta.env.VITE_GRAFANA_PORT;
+const METRICS_UID = import.meta.env.VITE_GRAFANA_DASH_METRICS_UID;
+const TRACES_UID = import.meta.env.VITE_GRAFANA_DASH_TRACES_UID;
 
-/** Values above come from apps/tracedeck/.env (GRAFANA_PORT, GRAFANA_DASH_*_UID)
- *  per env-ssot.md — Vite has no client-side .env read at request time for an
- *  iframe src, so this mirrors the same frozen constants vite.config.ts reads
- *  server-side; both must be edited together if the .env values ever change. */
+/** Values come from apps/tracedeck/.env (GRAFANA_PORT, GRAFANA_DASH_*_UID) per
+ *  env-ssot.md, injected at build time via vite.config.ts's `define` — no
+ *  literal duplication here, single edit point in .env. */
 export function GrafanaPage() {
   return (
     <div className="grid h-full grid-rows-2 gap-px bg-[var(--color-border-primary)]">

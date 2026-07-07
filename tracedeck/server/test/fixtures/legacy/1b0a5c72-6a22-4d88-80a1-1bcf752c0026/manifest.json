@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "session_id": "1b0a5c72-6a22-4d88-80a1-1bcf752c0026",
-  "project_hash": "C--Users-me-dev-meridian",
-  "transcript_path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-meridian\\1b0a5c72-6a22-4d88-80a1-1bcf752c0026.jsonl",
-  "session_dir": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-meridian\\1b0a5c72-6a22-4d88-80a1-1bcf752c0026",
+  "project_hash": "C--Users-devuser-dev-proj-a",
+  "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-a\\synthetic-1442.jsonl",
+  "session_dir": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-a",
   "created_at": "2026-07-03T09:15:51Z",
   "last_sync_at": "2026-07-07T06:47:47Z",
   "last_reconcile_at": "2026-07-07T06:47:47Z",
@@ -11,7 +11,7 @@
   "sources": {
     "session": {
       "kind": "session",
-      "path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-meridian\\1b0a5c72-6a22-4d88-80a1-1bcf752c0026.jsonl",
+      "path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-a\\synthetic-1444.jsonl",
       "offset": 227266,
       "lines": 49,
       "last_size": 227266,
@@ -30,7 +30,7 @@
     "artifacts/history.slice.jsonl": {
       "sha256": "3c0d02ae24f7e3de1477c9296edbd16f247e33d25e26b374ad9b414b64f2e0cf",
       "bytes": 1492,
-      "origin": "C:\\Users\\me\\.claude\\history.jsonl",
+      "origin": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-a\\synthetic-1445.jsonl",
       "kind": "history-slice",
       "captured_at": "2026-07-05T23:46:38Z"
     }
