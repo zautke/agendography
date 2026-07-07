@@ -80,7 +80,10 @@ async function collectSseIds(res: Response, quietMs = 250): Promise<string[]> {
   let buffer = "";
   for (;;) {
     const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), quietMs));
-    const outcome = await Promise.race([reader.read(), timeout]);
+    const outcome: { done: boolean; value?: Uint8Array } | "timeout" = await Promise.race([
+      reader.read() as Promise<{ done: boolean; value?: Uint8Array }>,
+      timeout,
+    ]);
     if (outcome === "timeout") break;
     const { done, value } = outcome;
     if (done) break;
