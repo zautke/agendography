@@ -61,10 +61,11 @@ def _append(path: pathlib.Path, obj: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # Sink may hold sensitive verbatim content; keep it private even if Plane 2
     # creates the session dir before Plane 1 does.
-    try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
+    if os.name != "nt":
+        try:
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
 

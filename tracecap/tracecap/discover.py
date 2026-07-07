@@ -12,13 +12,24 @@ The main transcript path comes straight from the hook payload
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
+import re
+
+_NON_SLUG = re.compile(r"[^A-Za-z0-9_-]")
 
 
 def encode_cwd(cwd: str) -> str:
-    """Claude encodes the project dir by replacing path separators with '-'."""
-    return cwd.replace(os.sep, "-")
+    """Claude encodes the project dir by collapsing every non-slug char to '-'.
+
+    Empirically verified against real ``~/.claude/projects`` directory names:
+    both path separators (``\\``/``/``) AND other punctuation (drive-letter
+    ``:``, leading ``.``) are collapsed, e.g. ``C:\\Users\\me\\.agents`` ->
+    ``C--Users-me--agents``. A plain ``os.sep``-only replace under-collapses
+    on Windows (leaves ``:`` and ``.`` untouched).
+    """
+    return _NON_SLUG.sub("-", cwd)
 
 
 def transcript_path(payload: dict, cfg) -> pathlib.Path | None:
@@ -49,6 +60,24 @@ def ccr_tip_path(payload: dict, cfg) -> pathlib.Path | None:
     if tp is None:
         return None
     return tp.parent / f"{tp.stem}.ccr-tip.json"
+
+
+def agent_id_from(path: pathlib.Path) -> str:
+    """``agent-<id>.jsonl`` -> ``<id>`` (mirrors legacy watchset._agent_id_from)."""
+    stem = path.stem
+    return stem[len("agent-"):] if stem.startswith("agent-") else stem
+
+
+def read_agent_meta(jsonl_path: pathlib.Path) -> dict:
+    """Read the ``agent-<id>.meta.json`` sidecar Claude Code writes alongside
+    every sidechain file. Returns ``{}`` if missing/unreadable (tolerant, never
+    raises -- lineage is best-effort, not required for capture to proceed)."""
+    meta_path = jsonl_path.with_name(jsonl_path.stem + ".meta.json")
+    try:
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def tail_sources(payload: dict, cfg) -> list[tuple[str, pathlib.Path]]:

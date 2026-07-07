@@ -11,11 +11,17 @@ hanging the hook — observation must never block the session.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import pathlib
 import time
+
+try:  # POSIX
+    import fcntl  # type: ignore
+    _POSIX = True
+except ImportError:  # Windows
+    import msvcrt  # type: ignore
+    _POSIX = False
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -39,8 +45,9 @@ class Sink:
 
     def ensure(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        with contextlib.suppress(OSError):
-            os.chmod(self.dir, 0o700)
+        if os.name != "nt":
+            with contextlib.suppress(OSError):
+                os.chmod(self.dir, 0o700)
 
     @contextlib.contextmanager
     def lock(self, tries: int = 50, delay: float = 0.01):
@@ -51,7 +58,12 @@ class Sink:
         try:
             for _ in range(max(1, tries)):
                 try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    if _POSIX:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    else:
+                        # Lock a single byte at offset 0, non-blocking.
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
                     acquired = True
                     break
                 except OSError:
@@ -60,7 +72,11 @@ class Sink:
         finally:
             if acquired:
                 with contextlib.suppress(OSError):
-                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    if _POSIX:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                    else:
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
             os.close(fd)
 
     # -- offset/seq state ---------------------------------------------------

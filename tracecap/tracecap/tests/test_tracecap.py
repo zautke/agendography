@@ -114,6 +114,64 @@ def test_subagent_discovery(tmp: pathlib.Path) -> None:
     check("subagent: sidechain discovered & tailed", len(sub_tail) == 1, str(len(sub_tail)))
 
 
+def test_encode_cwd_windows_fallback(tmp: pathlib.Path) -> None:
+    """Pinned to this host's actual, empirically-observed ~/.claude/projects
+    naming (ADR-capture-port.md §2 item 6): drive-letter ':' and the leading
+    '.' of a dotfile-named project dir both collapse to '-', not just os.sep."""
+    from tracecap.discover import encode_cwd
+    check(
+        "encode_cwd: matches real Claude Code slug for C:\\Users\\me\\.agents",
+        encode_cwd(r"C:\Users\me\.agents") == "C--Users-me--agents",
+        encode_cwd(r"C:\Users\me\.agents"),
+    )
+
+
+def test_subagent_lineage(tmp: pathlib.Path) -> None:
+    """A0_3b: agent_id/spawn_depth/parent_tool_use_id stamped onto the tail
+    envelope from the sidechain filename + its real .meta.json sidecar shape
+    (grounded in an actual sidecar sampled from this host's
+    ~/.claude/projects/C--Users-me/.../subagents/agent-a5c203f03dab77a47.meta.json:
+    {"agentType":"general-purpose","description":"...","toolUseId":"call_0ihudwkl","spawnDepth":1})."""
+    sid = "sess-lineage"
+    trace_dir = tmp / "traces"
+    proj = tmp / "proj-lineage"
+    (proj / sid / "subagents").mkdir(parents=True, exist_ok=True)
+    transcript = proj / f"{sid}.jsonl"
+    transcript.write_text(json.dumps({"type": "assistant", "uuid": "root0"}) + "\n", encoding="utf-8")
+
+    agent_hex = "a5c203f03dab77a47"
+    sub = proj / sid / "subagents" / f"agent-{agent_hex}.jsonl"
+    sub.write_text(json.dumps({"type": "user", "isSidechain": True, "uuid": "sub0"}) + "\n", encoding="utf-8")
+    meta = proj / sid / "subagents" / f"agent-{agent_hex}.meta.json"
+    meta.write_text(json.dumps({
+        "agentType": "general-purpose",
+        "description": "Research multi-agent orchestration SOTA",
+        "toolUseId": "call_0ihudwkl",
+        "spawnDepth": 1,
+    }), encoding="utf-8")
+
+    payload = {"session_id": sid, "hook_event_name": "SubagentStop", "cwd": "/x",
+               "reason": "done", "transcript_path": str(transcript)}
+    run_entry(payload, {"TRACE_DIR": str(trace_dir)})
+    evs = read_events(trace_dir / sid)
+
+    sub_tail = [e for e in evs if e.get("tail_source", "").startswith("subagents/")]
+    check("lineage: subagent tail line present", len(sub_tail) == 1, str(len(sub_tail)))
+    if sub_tail:
+        e = sub_tail[0]
+        check("lineage: agent_id from filename", e.get("agent_id") == agent_hex, str(e.get("agent_id")))
+        check("lineage: spawn_depth from sidecar", e.get("spawn_depth") == 1, str(e.get("spawn_depth")))
+        check("lineage: parent_tool_use_id from sidecar",
+              e.get("parent_tool_use_id") == "call_0ihudwkl", str(e.get("parent_tool_use_id")))
+
+    root_tail = [e for e in evs if e.get("tail_source") == "transcript.jsonl"]
+    check("lineage: root session tail line present", len(root_tail) == 1, str(len(root_tail)))
+    if root_tail:
+        r = root_tail[0]
+        check("lineage: root session agent_id is null", r.get("agent_id") is None, str(r.get("agent_id")))
+        check("lineage: root session spawn_depth is 0", r.get("spawn_depth") == 0, str(r.get("spawn_depth")))
+
+
 def test_concurrency(tmp: pathlib.Path) -> None:
     sid = "sess-conc"
     trace_dir = tmp / "traces"
@@ -226,6 +284,7 @@ def test_non_block(tmp: pathlib.Path) -> None:
 def main() -> int:
     tests = [
         test_envelope_verbatim, test_tailer, test_subagent_discovery,
+        test_encode_cwd_windows_fallback, test_subagent_lineage,
         test_concurrency, test_rewrite, test_sweep, test_non_block,
     ]
     for t in tests:
