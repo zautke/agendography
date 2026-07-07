@@ -1,0 +1,39 @@
+# TRC-001 Unknowns — carried into Phase 2/3
+
+Items below remain unverified after the Phase 1 delta pass. Each has a risk note and an owner for resolution.
+
+## 1. Claude Code trace/span intro version
+**Unknown:** No explicit CHANGELOG entry pins when `claude_code.interaction`/`.llm_request`/`.tool` spans were introduced. Confirmed present by CLI v2.1.98 (2026-04-10); earlier bound not established.
+**Risk:** Low — V1 pins CLI at 2.1.202 regardless, so the exact intro version doesn't gate anything. Only matters if tracecap needs to support older CLI installs on user machines.
+**Resolves in:** Phase 2 (TRC-002), only if the architecture ADR decides to support a CLI version floor below 2.1.98. Owner: architecture team, on-demand.
+
+## 2. Issue #53954 — resolved status, NOT resolved substance
+**Update from delta pass:** the issue itself is no longer ambiguous — confirmed **closed as `not_planned`** (2026-05-29, via `gh api`). What remains unknown is *why* Anthropic declined to fix it (the issue has only 1 comment; no public rationale was surfaced in this pass) and whether any documented workaround exists (e.g., forcing `-p` invocation instead of Agent-SDK stream-json to get full spans).
+**Risk:** High — this directly affects whether the Grafana OTel lane (Plane 3 spans) can be relied on for the waterfall view, or whether tracedeck must source the waterfall from Plane 1 hook data instead. Note tracecap itself is a passive hook-based observer — it never invokes Claude Code, so it has no "invocation mode" of its own. The real open question is what invokes the Claude Code *sessions being observed* (interactive CLI/`-p` vs Agent-SDK/stream-json/headless), since that determines whether those sessions' OTel span tree is complete. See research-memo.md §10.
+**Resolves in:** Phase 2 (TRC-002) — architecture team must identify what invokes the Claude Code sessions under observation on Windows (`-p`/interactive vs Agent SDK/stream-json) before finalizing the trace-ingestion ADR. If Agent-SDK/stream-json sessions are confirmed in the mix, the degraded (llm_request-only) OTel trace becomes a hard design constraint for those sessions, not an unknown — Plane 1 hook-envelope capture remains the reliable subagent-waterfall source regardless of the observed session's mode.
+
+## 3. `@tanstack/react-virtual` `anchorTo` option — intro version
+**Unknown:** The chat/logs guide documents `anchorTo:'end'` + `followOnAppend`, but the exact minor version that introduced `anchorTo` was not confirmed against the CHANGELOG (only that 3.14.5 — today's latest — supports it, per the guide).
+**Risk:** Low — V1 pins 3.14.5 directly, so the feature is available. Only matters if a lockfile resolution later pulls an older 3.x patch that predates `anchorTo`.
+**Resolves in:** Phase 3 (TRC-003) implementation — verify via `npm ls @tanstack/react-virtual` + a smoke test of `anchorTo:'end'` behavior once the log-view component is built. Owner: frontend implementer.
+
+## 4. otel-lgtm bundled component versions — now mostly resolved, one gap remains
+**Update from delta pass:** v0.28.0's bundled Tempo (2.10.5), Grafana (v13.0.1), Prometheus (v3.11.3), Loki (v3.7.1), and OTel Collector (v0.151.0) were confirmed via web search citing the release notes/Dockerfile — this closes most of what was originally unknown.
+**Remaining gap:** this was confirmed via a search-engine synthesis of release notes, not a direct read of the v0.28.0 Dockerfile/manifest itself — treat as high-confidence but not primary-source-certain.
+**Risk:** Low — none of the V1 design decisions depend on exact patch versions of the bundled components beyond Tempo (already load-bearing and confirmed) and Grafana (already separately confirmed at 13.1.0 as the standalone target, distinct from the v13.0.1 bundled inside otel-lgtm — note this version *skew* between "Grafana we're targeting" and "Grafana bundled in the all-in-one image" is itself worth flagging).
+**Resolves in:** Phase 3 (TRC-003) — pull the actual v0.28.0 Dockerfile from github.com/grafana/docker-otel-lgtm/blob/v0.28.0/docker/Dockerfile during implementation to get an exact, primary-source confirmation, and decide whether the bundled Grafana v13.0.1 (vs standalone 13.1.0) is acceptable for V1's embedding/provisioning approach. Owner: implementation team.
+
+## 5. tracecap Plane 1/2/3 capture-plane inventory — Plane 2 content unverified against tracecap source
+**Unknown:** research-memo.md §1's plane numbering (Plane 1 = hook-envelope/transcript JSONL, Plane 2 = `eventstream.py` SSE subscriber → `eventstream.jsonl`, Plane 3 = OTel push toggle → external OTLP collector) is per the authoritative KB `tracecap/tracecap-architecture`, applied by Overseer correction on 2026-07-07. Plane 1 and Plane 3's *content* (what each emits) is a synthesis built from Claude Code's documented OTel surface plus reasoning about tracecap's role as primary sink. Plane 2's content was not characterized at all by this team's fieldwork (raw-memo-otel/grafana/frontend.md do not cover an SSE-eventstream mechanism) — it was explicitly NOT checked against tracecap's actual implementation (out of scope for this team; do not touch tracecap/trace-capture source).
+**Risk:** Medium — if tracecap's real Windows capture mechanism differs from the assumed Plane 1 hook-envelope model (e.g., it also shells out to Claude Code with OTel env vars set, or uses a different hook surface entirely), or if Plane 2 turns out to carry content relevant to the waterfall view (not yet ruled out, since it was never characterized), the plane inventory and the #53954 risk analysis in research-memo.md §10 both need revision.
+**Resolves in:** Phase 2 (TRC-002) — first action should be reading tracecap's actual capture code to confirm/correct the plane model before the architecture ADR locks in the trace-ingestion design. Owner: architecture team (TRC-002 has explicit scope to read tracecap source, this team did not).
+
+## 6. Version skew: Grafana 13.1.0 (target) vs v13.0.1 (bundled in otel-lgtm v0.28.0)
+**Unknown:** whether targeting standalone Grafana 13.1.0 features (e.g., any 13.1-specific dashboard JSON schema fields) while running on the otel-lgtm-bundled v13.0.1 causes any dashboard-provisioning incompatibility.
+**Risk:** Low-medium — classic file provisioning is stable across minor Grafana versions historically, but this specific skew was not stress-tested.
+**Resolves in:** Phase 3 (TRC-003) — validate provisioned dashboard JSON loads cleanly against the actual bundled v13.0.1 before assuming 13.1.0 semantics. Owner: implementation team.
+
+## 7. Dual offset-tracking on the same files: tracecap's `.offsets.json` vs tracedeck's planned chokidar tail
+**Unknown:** tracecap already maintains its own offset bookkeeping (`.offsets.json`) for the files it captures. tracedeck's planned frontend/server stack (research-memo.md §5) independently proposes a chokidar-based byte-offset tail over those same files. Two independent offset trackers reading/writing over the same underlying files risks races (one tracker reading mid-write relative to the other's last-known offset) or duplicated reads (both trackers re-emitting the same lines).
+**Risk:** Medium, non-blocking for Phase 1 — this is an architecture-level ownership question, not a version/fact-check item, so it does not affect the Phase 1 gate. But left unresolved into implementation it could cause duplicate or dropped events in the live-tail view.
+**Resolves in:** Phase 2 (TRC-002), ADR-level — the ADR-capture-port or the SSE-protocol contract must explicitly define which component owns the authoritative offset (tracecap's `.offsets.json` or tracedeck's own tail state) and how tracedeck's tailer reads without fighting tracecap's writer (e.g., tracedeck reads tracecap's `.offsets.json` as the source of truth rather than maintaining a second independent offset). Owner: architecture team (TRC-002).
