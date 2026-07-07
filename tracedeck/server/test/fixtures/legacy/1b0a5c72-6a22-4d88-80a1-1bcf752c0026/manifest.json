@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "session_id": "1b0a5c72-6a22-4d88-80a1-1bcf752c0026",
+  "project_hash": "C--Users-me-dev-meridian",
+  "transcript_path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-meridian\\1b0a5c72-6a22-4d88-80a1-1bcf752c0026.jsonl",
+  "session_dir": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-meridian\\1b0a5c72-6a22-4d88-80a1-1bcf752c0026",
+  "created_at": "2026-07-03T09:15:51Z",
+  "last_sync_at": "2026-07-07T06:47:47Z",
+  "last_reconcile_at": "2026-07-07T06:47:47Z",
+  "seq": 89,
+  "sources": {
+    "session": {
+      "kind": "session",
+      "path": "C:\\Users\\me\\.claude\\projects\\C--Users-me-dev-meridian\\1b0a5c72-6a22-4d88-80a1-1bcf752c0026.jsonl",
+      "offset": 227266,
+      "lines": 49,
+      "last_size": 227266,
+      "last_mtime": 1783295164,
+      "birth_sig": {
+        "len": 123,
+        "sha256": "4ef3d92eb4ad118e58e30d93cf9cb2be6dd83c9d41e8aca56a3de792fa081ab7"
+      },
+      "agent_id": null,
+      "parent_tool_use_id": null,
+      "spawn_depth": 0
+    }
+  },
+  "agents": {},
+  "artifacts": {
+    "artifacts/history.slice.jsonl": {
+      "sha256": "3c0d02ae24f7e3de1477c9296edbd16f247e33d25e26b374ad9b414b64f2e0cf",
+      "bytes": 1492,
+      "origin": "C:\\Users\\me\\.claude\\history.jsonl",
+      "kind": "history-slice",
+      "captured_at": "2026-07-05T23:46:38Z"
+    }
+  }
+}
