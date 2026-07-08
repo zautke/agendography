@@ -36,6 +36,10 @@ DEFAULT_BASE = "https://api.anthropic.com"
 DEFAULT_BETA = "managed-agents-2026-04-01"
 
 
+def _user_home(env) -> pathlib.Path:
+    return pathlib.Path(env.get("USER_PATH") or os.path.expanduser("~"))
+
+
 def _session_id(env) -> str | None:
     for k in ("TRACE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID"):
         v = env.get(k)
@@ -45,7 +49,7 @@ def _session_id(env) -> str | None:
 
 
 def _sink_dir(env, session_id: str) -> pathlib.Path:
-    base = env.get("TRACE_DIR") or os.path.expanduser("~/.claude/traces")
+    base = env.get("TRACE_DIR") or str(_user_home(env) / ".claude" / "traces")
     return pathlib.Path(os.path.expanduser(base)) / session_id
 
 
