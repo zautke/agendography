@@ -126,20 +126,13 @@ def test_encode_cwd_windows_fallback(tmp: pathlib.Path) -> None:
     )
 
 
-def test_tilde_expands_only_on_path_access(tmp: pathlib.Path) -> None:
+def test_user_dir_fallback(tmp: pathlib.Path) -> None:
     from tracecap.config import Config
 
-    cfg = Config({})
-    check("config: CLAUDE_HOME default keeps ~ raw",
-          cfg.claude_home_raw == "~/.claude", cfg.claude_home_raw)
-    check("config: TRACE_DIR default keeps ~ raw",
-          cfg.trace_dir_raw == "~/.tracecap-traces", cfg.trace_dir_raw)
-    check("config: trace_dir expands when accessed as path",
-          cfg.trace_dir == pathlib.Path(os.path.expanduser("~/.tracecap-traces")),
-          str(cfg.trace_dir))
-    check("config: claude_home expands when accessed as path",
-          cfg.claude_home == pathlib.Path(os.path.expanduser("~/.claude")),
-          str(cfg.claude_home))
+    home = tmp / "win-user"
+    cfg = Config({"USER_DIR": str(home)})
+    check("config: USER_DIR maps to claude_home", cfg.claude_home == home, str(cfg.claude_home))
+    check("config: USER_DIR maps to trace dir", cfg.trace_dir == home / "traces", str(cfg.trace_dir))
 
 
 def test_subagent_lineage(tmp: pathlib.Path) -> None:
@@ -359,8 +352,7 @@ def test_non_block(tmp: pathlib.Path) -> None:
 def main() -> int:
     tests = [
         test_envelope_verbatim, test_tailer, test_subagent_discovery,
-        test_encode_cwd_windows_fallback, test_tilde_expands_only_on_path_access,
-        test_subagent_lineage,
+        test_encode_cwd_windows_fallback, test_user_dir_fallback, test_subagent_lineage,
         test_concurrency, test_rewrite, test_sweep, test_spill_seq_rewrite,
         test_non_block,
     ]

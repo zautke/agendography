@@ -9,9 +9,6 @@ from __future__ import annotations
 import os
 import pathlib
 
-DEFAULT_CLAUDE_HOME = "~/.claude"
-DEFAULT_TRACE_DIR = "~/.tracecap-traces"
-
 
 def _bool(env: dict, name: str, default: bool) -> bool:
     v = env.get(name)
@@ -30,9 +27,9 @@ def _int(env: dict, name: str, default: int) -> int:
         return default
 
 
-def _expand_home_path(raw: str) -> pathlib.Path:
-    """Expand ``~`` only when materializing a concrete filesystem path."""
-    return pathlib.Path(os.path.expanduser(raw))
+def _user_home(env: dict) -> pathlib.Path:
+    root = env.get("CLAUDE_HOME") or env.get("USER_PATH") or env.get("USER_DIR") or "~"
+    return pathlib.Path(os.path.expanduser(root))
 
 
 class Config:
@@ -50,19 +47,9 @@ class Config:
         self.hashchain = _bool(env, "TRACE_HASHCHAIN", False)
         self.otel = _bool(env, "TRACE_OTEL", False)
 
-        # Preserve ``~`` in the canonical config value until we actually need
-        # a concrete path. Otherwise machine-local expansion can leak into
-        # saved config or cross-platform artifacts.
-        self.claude_home_raw = env.get("CLAUDE_HOME") or DEFAULT_CLAUDE_HOME
-        self.trace_dir_raw = env.get("TRACE_DIR") or DEFAULT_TRACE_DIR
-
-    @property
-    def claude_home(self) -> pathlib.Path:
-        return _expand_home_path(self.claude_home_raw)
-
-    @property
-    def trace_dir(self) -> pathlib.Path:
-        return _expand_home_path(self.trace_dir_raw)
+        self.claude_home = _user_home(env)
+        trace_dir = env.get("TRACE_DIR") or str(self.claude_home / "traces")
+        self.trace_dir = pathlib.Path(os.path.expanduser(trace_dir))
 
     def session_dir(self, session_id: str | None) -> pathlib.Path:
         """Sink directory for a given session id."""
