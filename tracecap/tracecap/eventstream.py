@@ -34,6 +34,7 @@ import urllib.request
 
 DEFAULT_BASE = "https://api.anthropic.com"
 DEFAULT_BETA = "managed-agents-2026-04-01"
+DEFAULT_TRACE_DIR = "~/.tracecap-traces"
 
 
 def _user_home(env) -> pathlib.Path:
@@ -49,7 +50,7 @@ def _session_id(env) -> str | None:
 
 
 def _sink_dir(env, session_id: str) -> pathlib.Path:
-    base = env.get("TRACE_DIR") or str(_user_home(env) / ".claude" / "traces")
+    base = env.get("TRACE_DIR") or DEFAULT_TRACE_DIR
     return pathlib.Path(os.path.expanduser(base)) / session_id
 
 
