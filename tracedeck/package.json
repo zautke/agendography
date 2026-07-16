@@ -8,7 +8,7 @@
     "check": "pnpm --filter server run typecheck && pnpm --filter server run lint && pnpm --filter server run test && pnpm --filter server run build && pnpm --filter web run typecheck && pnpm --filter web run lint && pnpm --filter web run build",
     "build": "pnpm --filter server run build && pnpm --filter web run build",
     "start": "node server/dist/index.js",
-    "grafana:up": "docker compose -f grafana/docker-compose.yml --env-file .env up -d",
-    "grafana:down": "docker compose -f grafana/docker-compose.yml --env-file .env down"
+    "up": "docker compose --env-file .env -f compose.yml up -d --build",
+    "down": "docker compose --env-file .env -f compose.yml down"
   }
 }

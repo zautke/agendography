@@ -18,7 +18,9 @@ function required(name: string): string {
 }
 
 export const env = {
+  TRACEDECK_SERVER_HOST: process.env.TRACEDECK_SERVER_HOST ?? "127.0.0.1",
   TRACEDECK_SERVER_PORT: Number(process.env.TRACEDECK_SERVER_PORT ?? "14550"),
   TRACE_DIR: required("TRACE_DIR"),
   TRACE_ROOT: required("TRACE_ROOT"),
+  WEB_ROOT: process.env.WEB_ROOT,
 };

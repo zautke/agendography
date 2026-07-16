@@ -1,0 +1,38 @@
+extensions:
+  bearertokenauth:
+    token: ${env:OTEL_INGEST_KEY}
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        auth:
+          authenticator: bearertokenauth
+      http:
+        endpoint: 0.0.0.0:4318
+        auth:
+          authenticator: bearertokenauth
+
+processors:
+  batch: {}
+
+exporters:
+  otlp_http/lgtm:
+    endpoint: http://otel-lgtm:4318
+
+service:
+  extensions: [bearertokenauth]
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp_http/lgtm]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp_http/lgtm]
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp_http/lgtm]
