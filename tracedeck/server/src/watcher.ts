@@ -24,11 +24,21 @@ function splitRelative(root: string, fullPath: string): [string, string | undefi
 }
 
 export function watchSinkRoot(_sink: Sink, root: string, handlers: SinkWatcherHandlers): FSWatcher {
+  // The sink roots are bind mounts of the daemon host's filesystem (9p/DrvFs
+  // under WSL). Native inotify/ReadDirectoryChangesW events do not propagate
+  // across that boundary, so a sink fed by a remote host (e.g. traces rsync'd
+  // in from another machine) stays invisible until a restart. Polling is the
+  // only mechanism that observes those writes.
+  // ponytail: fixed 2s poll; make TRACEDECK_WATCH_INTERVAL_MS configurable if
+  // sink size ever makes the stat sweep expensive.
   const watcher = chokidar.watch(root, {
     depth: 1,
     ignoreInitial: true,
     persistent: true,
     awaitWriteFinish: false,
+    usePolling: true,
+    interval: 2000,
+    binaryInterval: 2000,
   });
 
   watcher.on("addDir", (dirPath) => {
