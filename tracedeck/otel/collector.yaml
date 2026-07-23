@@ -20,6 +20,11 @@ processors:
 exporters:
   otlp_http/lgtm:
     endpoint: http://otel-lgtm:4318
+  # Fan out traces to the Langfuse collector (trace-capture stack). Addressed
+  # by compose service name — containers cannot resolve adagio.local (Docker
+  # DNS does not forward mDNS); the gateway is attached to trace-capture_default.
+  otlp_http/langfuse:
+    endpoint: http://otel-collector:14318
 
 service:
   extensions: [bearertokenauth]
@@ -35,4 +40,4 @@ service:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp_http/lgtm]
+      exporters: [otlp_http/lgtm, otlp_http/langfuse]
