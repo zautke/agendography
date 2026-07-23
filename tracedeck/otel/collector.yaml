@@ -18,6 +18,8 @@ processors:
   batch: {}
 
 exporters:
+  debug:
+    verbosity: normal
   otlp_http/lgtm:
     endpoint: http://otel-lgtm:4318
   # Fan out traces to the Langfuse collector (trace-capture stack). Addressed
@@ -40,4 +42,4 @@ service:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp_http/lgtm, otlp_http/langfuse]
+      exporters: [otlp_http/lgtm, otlp_http/langfuse, debug]

@@ -26,4 +26,8 @@ COPY --from=build /app/server/package.json ./server/package.json
 COPY --from=build /app/server/dist ./server/dist
 COPY --from=build /app/web/dist ./web/dist
 USER node
-CMD ["node", "server/dist/index.js"]
+# The SSE client resumes with /api/stream?since=<cursor per session> — the URL
+# grows with the session count and blew past Node's 16 KB default header cap at
+# ~750 sessions (HTTP 431, dashboard shows "disconnected" with empty lanes).
+# ponytail: 1 MB ≈ 25k sessions; paginate/POST the resume protocol beyond that.
+CMD ["node", "--max-http-header-size=1048576", "server/dist/index.js"]
