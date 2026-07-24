@@ -62,4 +62,6 @@ export interface SessionInfo {
   lastSeq: number;
   cwd: string | null;
   startedAt: string | null;
+  lastTs: string | null;
+  agentKind: string | null;
 }

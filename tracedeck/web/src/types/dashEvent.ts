@@ -61,6 +61,9 @@ export const SessionSummary = z.object({
   lastSeq: z.number().int(),
   cwd: z.string().nullable(),
   startedAt: z.string().nullable(),
+  // nullish+default: tolerate an older server during the deploy window
+  lastTs: z.string().nullish().default(null),
+  agentKind: z.string().nullish().default(null),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
 

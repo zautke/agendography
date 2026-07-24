@@ -42,6 +42,8 @@ export function startMockStream(): () => void {
       lastSeq: legacyEvents.at(-1)?.seq ?? 0,
       cwd: "C:\\Users\\me\\dev\\harness",
       startedAt: "2026-07-04T02:13:26Z",
+      lastTs: "2026-07-04T03:02:11Z",
+      agentKind: "claude",
     },
     {
       sink: "tracecap",
@@ -50,6 +52,8 @@ export function startMockStream(): () => void {
       lastSeq: tracecapSeed.at(-1)?.seq ?? 0,
       cwd: "C:\\Users\\me\\trace-capture-implementation-q2le8e",
       startedAt: new Date(Date.parse("2026-07-07T12:00:00Z")).toISOString(),
+      lastTs: new Date().toISOString(),
+      agentKind: "claude",
     },
   ]);
   sessionListStore.getState().setConnectionStatus("mock");
@@ -66,7 +70,7 @@ export function startMockStream(): () => void {
     tracecapStore.ingest([evt]);
     const current = sessionListStore.getState().bySessionKey.get(tracecapKey);
     if (current) {
-      sessionListStore.getState().setSessions(1, [{ ...current, lastSeq: evt.seq }]);
+      sessionListStore.getState().setSessions(1, [{ ...current, lastSeq: evt.seq, lastTs: evt.ts }]);
     }
   }, LIVE_TAIL_INTERVAL_MS);
 

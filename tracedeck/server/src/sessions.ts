@@ -27,6 +27,8 @@ interface SessionState {
   lastSeq: number;
   cwd: string | null;
   startedAt: string | null;
+  lastTs: string | null;
+  agentKind: string | null;
   history: DashEvent[]; // seq-ordered, per session — serves `since=` catch-up
   seqIndex: Map<number, unknown>; // seq -> raw payload, for /raw?seq=
   legacyTailers?: { events: FileTailer; control: FileTailer };
@@ -35,6 +37,17 @@ interface SessionState {
 }
 
 const ROOT_LINEAGE = { id: null, depth: 0, parentToolUseId: null } as const;
+
+/** Best-effort producer discriminator from a raw hook payload's
+ *  transcript_path (".../.claude/projects/..." vs ".../.codex/..."). */
+function agentKindOf(raw: unknown): string | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const tp = (raw as Record<string, unknown>).transcript_path;
+  if (typeof tp !== "string") return null;
+  if (tp.includes("/.claude/") || tp.includes("\\.claude\\")) return "claude";
+  if (tp.includes("/.codex/") || tp.includes("\\.codex\\")) return "codex";
+  return null;
+}
 
 /** Bounded ring window per session, mirroring the web client's own
  *  `MAX_EVENTS` cap (web/src/stores/sessionStore.ts) — server-side history was
@@ -89,6 +102,8 @@ export class SessionRegistry extends EventEmitter {
       lastSeq: s.lastSeq,
       cwd: s.cwd,
       startedAt: s.startedAt,
+      lastTs: s.lastTs,
+      agentKind: s.agentKind,
     }));
   }
 
@@ -146,6 +161,8 @@ export class SessionRegistry extends EventEmitter {
       lastSeq: 0,
       cwd: null,
       startedAt: null,
+      lastTs: null,
+      agentKind: null,
       history: [],
       seqIndex: new Map(),
       streamLineNo: 0,
@@ -261,6 +278,8 @@ export class SessionRegistry extends EventEmitter {
     if (!isStream) state.lastSeq = Math.max(state.lastSeq, dashEvent.seq);
     if (state.cwd === null && dashEvent.cwd) state.cwd = dashEvent.cwd;
     if (state.startedAt === null) state.startedAt = dashEvent.ts;
+    state.lastTs = dashEvent.ts;
+    if (state.agentKind === null) state.agentKind = agentKindOf(dashEvent.raw);
     state.seqIndex.set(dashEvent.seq, dashEvent.raw);
     this.pushHistory(state, dashEvent);
     this.emit("event", dashEvent);
