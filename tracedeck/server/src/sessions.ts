@@ -104,6 +104,7 @@ export class SessionRegistry extends EventEmitter {
         onSessionAdded: (id) => this.ensureSession("tracecap", this.traceDir, id, true),
         onSessionRemoved: (id) => this.markDeleted("tracecap", id),
         onFileChanged: (id, file) => this.handleFileChanged("tracecap", id, file),
+        onReady: () => this.scanExisting("tracecap", this.traceDir),
       }),
     );
     this.watchers.push(
@@ -111,6 +112,7 @@ export class SessionRegistry extends EventEmitter {
         onSessionAdded: (id) => this.ensureSession("legacy", this.traceRoot, id, true),
         onSessionRemoved: (id) => this.markDeleted("legacy", id),
         onFileChanged: (id, file) => this.handleFileChanged("legacy", id, file),
+        onReady: () => this.scanExisting("legacy", this.traceRoot),
       }),
     );
   }
@@ -247,7 +249,15 @@ export class SessionRegistry extends EventEmitter {
   private scanExisting(sink: Sink, root: string): void {
     if (!existsSync(root)) return;
     for (const entry of readdirSync(root, { withFileTypes: true })) {
-      if (entry.isDirectory()) this.ensureSession(sink, root, entry.name, false);
+      if (!entry.isDirectory()) continue;
+      const state = this.sessions.get(this.key(sink, entry.name));
+      if (!state) {
+        this.ensureSession(sink, root, entry.name, false);
+      } else if (sink === "tracecap" && existsSync(path.join(state.dir, "manifest.json"))) {
+        this.handleFileChanged(sink, entry.name, "manifest.json");
+      } else {
+        this.pollSession(state);
+      }
     }
   }
 
