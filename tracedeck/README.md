@@ -19,14 +19,21 @@ unless deletion of all retained telemetry is intentional.
 
 | Surface | Host endpoint | Container endpoint | Purpose |
 |---|---|---|---|
-| TraceDeck | `http://<tracedeck-host>:14551` | `app:14550` | Captured agent sessions |
-| Grafana LGTM | `http://<tracedeck-host>:4350` | `otel-lgtm:3000` | Logs and traces |
-| OTLP/gRPC | `<tracedeck-host>:14317` | `otel-gateway:4317` | Authenticated OTLP ingest |
-| OTLP/HTTP | `http://<tracedeck-host>:14318` | `otel-gateway:4318` | Authenticated OTLP ingest |
+| TraceDeck | `http://adagio.local:14551` | `app:14550` | Captured agent sessions |
+| Grafana LGTM | `http://adagio.local:4350` | `otel-lgtm:3000` | Logs and traces |
+| OTLP/gRPC | `adagio.local:14317` | `otel-gateway:4317` | Authenticated OTLP ingest |
+| OTLP/HTTP | `http://adagio.local:14318` | `otel-gateway:4318` | Authenticated OTLP ingest |
 
-On the current host, `<tracedeck-host>` is `10.4.10.15`. Producers running on
-the same machine may use `localhost`. Producers in Docker Desktop may use
-`host.docker.internal`. Other trusted LAN producers use `10.4.10.15`.
+**Address every surface as `adagio.local`, without exception** — including from
+adagio itself. `adagio.local` is the name; the address it currently resolves to
+is not, and rebinding it must not require an edit anywhere in this repo. Do not
+substitute `localhost`, `127.0.0.1`, or a literal IP, even when it would work
+for the machine you happen to be on: a config written that way is wrong the
+moment it is read from another host, which is exactly what these endpoints are
+for. Containers on a compose network still address each other by service name.
+
+All published ports bind `0.0.0.0`. A service bound to loopback is invisible to
+every other machine, which for a shared observability endpoint is a defect.
 
 ## Ingest Credential
 
@@ -52,12 +59,12 @@ environment = "production"
 log_user_prompt = false
 
 [otel.exporter.otlp-http]
-endpoint = "http://localhost:14318/v1/logs"
+endpoint = "http://adagio.local:14318/v1/logs"
 protocol = "binary"
 headers = { "Authorization" = "Bearer <YOUR_INGEST_KEY>" }
 
 [otel.trace_exporter.otlp-http]
-endpoint = "http://localhost:14318/v1/traces"
+endpoint = "http://adagio.local:14318/v1/traces"
 protocol = "binary"
 headers = { "Authorization" = "Bearer <YOUR_INGEST_KEY>" }
 ```
@@ -73,7 +80,7 @@ supports them. Replace the host and key for the producer's network context.
 ```dotenv
 OTEL_SERVICE_NAME=my-project
 OTEL_RESOURCE_ATTRIBUTES=deployment.environment=production,service.namespace=braisenly
-OTEL_EXPORTER_OTLP_ENDPOINT=http://10.4.10.15:14318
+OTEL_EXPORTER_OTLP_ENDPOINT=http://adagio.local:14318
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer <YOUR_INGEST_KEY>
 ```
@@ -81,8 +88,8 @@ OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer <YOUR_INGEST_KEY>
 If an SDK requires signal-specific endpoints, use:
 
 ```dotenv
-OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://10.4.10.15:14318/v1/logs
-OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://10.4.10.15:14318/v1/traces
+OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://adagio.local:14318/v1/logs
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://adagio.local:14318/v1/traces
 ```
 
 Set `service.name` to the stable project slug. Add environment and instance
@@ -117,8 +124,8 @@ Check the stack and endpoints:
 
 ```powershell
 docker compose --env-file .env -f compose.yml ps
-Invoke-WebRequest http://localhost:14551/healthz -UseBasicParsing
-Invoke-WebRequest http://localhost:4350/api/health -UseBasicParsing
+Invoke-WebRequest http://adagio.local:14551/healthz -UseBasicParsing
+Invoke-WebRequest http://adagio.local:4350/api/health -UseBasicParsing
 ```
 
 An empty protobuf request is sufficient to validate gateway authentication:
@@ -126,7 +133,7 @@ An empty protobuf request is sufficient to validate gateway authentication:
 ```powershell
 $key = (Get-Content .env | Where-Object { $_ -like 'OTEL_INGEST_KEY=*' }).Split('=', 2)[1]
 Invoke-WebRequest -Method Post `
-  -Uri http://localhost:14318/v1/traces `
+  -Uri http://adagio.local:14318/v1/traces `
   -Headers @{ Authorization = "Bearer $key" } `
   -ContentType application/x-protobuf `
   -Body ([byte[]]@())
@@ -140,7 +147,7 @@ Expected result: HTTP 200 with the header and HTTP 401 without it.
 - Do not commit `.env` or an ingest key to project documentation.
 - Do not allocate a port without updating the organization port map first.
 - Do not use `docker compose down --volumes` during routine operation.
-- Do not use `localhost` from a different machine or container network.
+- Do not use `localhost`, `127.0.0.1`, or a literal IP anywhere — always `adagio.local`.
 - Do not duplicate port values in Compose, source code, and documentation; interpolate `.env`.
 
 ## Evolution Log
