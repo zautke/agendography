@@ -34,6 +34,12 @@ interface SessionState {
   legacyTailers?: { events: FileTailer; control: FileTailer };
   tracecapTailers?: { events: FileTailer; stream: FileTailer };
   streamLineNo: number;
+  /** False once history+seqIndex have been released to bound total memory.
+   *  Metadata (cwd/startedAt/lastTs/lastSeq/agentKind) survives release, so a
+   *  released session still appears correctly in the session list. */
+  hydrated: boolean;
+  /** Monotonic counter marking the last hydrate, for LRU eviction. */
+  hydratedAt: number;
 }
 
 const ROOT_LINEAGE = { id: null, depth: 0, parentToolUseId: null } as const;
@@ -60,9 +66,28 @@ function agentKindOf(raw: unknown): string | null {
  *  REST-paginated backlog, fix-wave-plan.md). */
 export const MAX_EVENTS = 6000;
 
+/** Per-session history was already bounded (MAX_EVENTS, above), but nothing
+ *  bounded the NUMBER of sessions holding one: scanExisting() drains every
+ *  session dir on disk at boot, so heap scaled with total sink volume rather
+ *  than with what any client is viewing. At ~1833 sessions that crossed Node's
+ *  ~2GB default old-space cap and the server entered a crash loop
+ *  (2026-09-18 incident). Sessions are therefore released after their boot
+ *  drain and re-hydrated from disk on demand, with at most MAX_HYDRATED
+ *  holding history at once.
+ *
+ *  The web client already pins every session except the one being viewed at
+ *  its current lastSeq (web/src/lib/sessionStream.ts buildScopedSince), so in
+ *  normal operation exactly one session hydrates per view. This cap is the
+ *  backstop for a client that connects with no `since=` at all. */
+export const MAX_HYDRATED = 12;
+
 export class SessionRegistry extends EventEmitter {
   private sessions = new Map<string, SessionState>();
   private watchers: FSWatcher[] = [];
+  /** Monotonic tick for LRU ordering of hydrated sessions. */
+  private hydrateClock = 0;
+  /** Set while replaying a session from disk, to suppress re-emission. */
+  private silent = false;
 
   constructor(
     private readonly traceDir: string,
@@ -107,6 +132,14 @@ export class SessionRegistry extends EventEmitter {
     }));
   }
 
+  /** Number of sessions currently holding a history window. Diagnostics and
+   *  tests only -- the memory ceiling this bounds is the point of the cap. */
+  hydratedSessionCount(): number {
+    let n = 0;
+    for (const s of this.sessions.values()) if (s.hydrated) n++;
+    return n;
+  }
+
   getSessionDir(sink: Sink, sessionId: string): string | undefined {
     return this.sessions.get(this.key(sink, sessionId))?.dir;
   }
@@ -124,18 +157,87 @@ export class SessionRegistry extends EventEmitter {
   }
 
   getRawBySeq(sink: Sink, sessionId: string, seq: number): unknown {
-    return this.sessions.get(this.key(sink, sessionId))?.seqIndex.get(seq);
+    const state = this.sessions.get(this.key(sink, sessionId));
+    if (!state) return undefined;
+    this.hydrate(state);
+    return state.seqIndex.get(seq);
+  }
+
+  /** Drops a session's history window and seq index. Metadata is retained, so
+   *  listSessions() is unaffected and the session stays addressable. */
+  private release(state: SessionState): void {
+    if (!state.hydrated) return;
+    state.history = [];
+    state.seqIndex = new Map();
+    state.hydrated = false;
+  }
+
+  /** Re-reads a released session from disk into its history window. Tailers are
+   *  rebuilt so the read starts at byte 0 rather than the cursor left by the
+   *  boot drain, and the replay is silent -- these events were already emitted
+   *  when they were first seen, so re-emitting them would duplicate ids on
+   *  every connected SSE stream. */
+  private hydrate(state: SessionState): void {
+    if (state.hydrated) {
+      state.hydratedAt = ++this.hydrateClock;
+      return;
+    }
+    if (state.sink === "legacy") {
+      state.legacyTailers = {
+        events: new FileTailer(path.join(state.dir, "events.jsonl")),
+        control: new FileTailer(path.join(state.dir, "control.jsonl")),
+      };
+    } else {
+      state.tracecapTailers = {
+        events: new FileTailer(path.join(state.dir, "events.jsonl")),
+        stream: new FileTailer(path.join(state.dir, "eventstream.jsonl")),
+      };
+    }
+    state.streamLineNo = 0;
+    state.hydrated = true;
+    state.hydratedAt = ++this.hydrateClock;
+    this.silent = true;
+    try {
+      this.pollSession(state);
+    } finally {
+      this.silent = false;
+    }
+    this.evictBeyondCap(state);
+  }
+
+  /** Keeps at most MAX_HYDRATED sessions holding history, releasing the
+   *  least-recently-hydrated first. `keep` is never evicted -- it is the
+   *  session the caller is about to read. */
+  private evictBeyondCap(keep: SessionState): void {
+    const hydrated = [...this.sessions.values()]
+      .filter((s) => s.hydrated && s !== keep)
+      .sort((a, b) => a.hydratedAt - b.hydratedAt);
+    // +1 for `keep`, which is never a candidate.
+    let over = hydrated.length + 1 - MAX_HYDRATED;
+    for (const s of hydrated) {
+      if (over <= 0) break;
+      this.release(s);
+      over--;
+    }
   }
 
   /** History entries with seq > since, for a client's replay/catch-up cursor. */
   historySince(sink: Sink, sessionId: string, since: number): DashEvent[] {
     const state = this.sessions.get(this.key(sink, sessionId));
     if (!state) return [];
+    // A cursor at or past the session's head means the caller is pinning this
+    // session, not reading it -- the scoped-stream case for every session the
+    // client is NOT viewing. Answer from metadata without paying a hydrate.
+    if (since >= state.lastSeq) return [];
+    this.hydrate(state);
     return state.history.filter((e) => e.seq > since);
   }
 
   fullHistory(sink: Sink, sessionId: string): DashEvent[] {
-    return this.sessions.get(this.key(sink, sessionId))?.history ?? [];
+    const state = this.sessions.get(this.key(sink, sessionId));
+    if (!state) return [];
+    this.hydrate(state);
+    return state.history;
   }
 
   private key(sink: Sink, sessionId: string): string {
@@ -166,6 +268,8 @@ export class SessionRegistry extends EventEmitter {
       history: [],
       seqIndex: new Map(),
       streamLineNo: 0,
+      hydrated: true,
+      hydratedAt: ++this.hydrateClock,
     };
     if (sink === "legacy") {
       state.legacyTailers = {
@@ -183,6 +287,12 @@ export class SessionRegistry extends EventEmitter {
     // chokidar's ignoreInitial:true means pre-existing files produce no
     // watcher events, so the first poll must happen here explicitly.
     this.pollSession(state);
+    // A session discovered by the boot scan is cold by definition: nothing is
+    // watching it yet. Keep its metadata, drop its history -- this is what
+    // keeps boot memory at one session's window rather than every session's.
+    // Sessions that arrive live (announce=true) stay hydrated, since a writer
+    // is active and their events are being streamed to clients right now.
+    if (!announce) this.release(state);
     if (announce) this.emit("session-list-changed");
   }
 
@@ -224,6 +334,10 @@ export class SessionRegistry extends EventEmitter {
       this.emit("manifest", { sink, sessionId, seq: state.lastSeq });
       return;
     }
+    // A released session that starts being written again must be re-read from
+    // disk first, otherwise its history would hold only the new tail and a
+    // viewer would see a truncated session.
+    this.hydrate(state);
     this.pollSession(state);
   }
 
@@ -282,7 +396,7 @@ export class SessionRegistry extends EventEmitter {
     if (state.agentKind === null) state.agentKind = agentKindOf(dashEvent.raw);
     state.seqIndex.set(dashEvent.seq, dashEvent.raw);
     this.pushHistory(state, dashEvent);
-    this.emit("event", dashEvent);
+    if (!this.silent) this.emit("event", dashEvent);
   }
 
   /** Appends to the session's bounded ring (MAX_EVENTS) and prunes the
