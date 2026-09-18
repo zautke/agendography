@@ -15,6 +15,15 @@ services:
       TRACE_DIR: /traces/current
       TRACE_ROOT: /traces/legacy
       WEB_ROOT: /app/web/dist
+      # The registry drains every session on disk into memory at boot
+      # (sessions.ts scanExisting -> ensureSession -> pollSession), so heap
+      # scales with total sink volume, not with what a client is viewing.
+      # Node's ~2 GB default cap was reached at ~1800 sessions on 2026-09-18
+      # and the server entered a crash loop (12 restarts, "Reached heap limit").
+      # ponytail: raising the cap buys headroom proportional to sink growth --
+      # the durable fix is sink retention plus lazy per-session hydration.
+      NODE_OPTIONS: --max-old-space-size=8192
+    mem_limit: 10g
     ports:
       - "0.0.0.0:${TRACEDECK_WEB_PORT}:14550"
     volumes:
