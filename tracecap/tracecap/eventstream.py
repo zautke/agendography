@@ -34,6 +34,11 @@ import urllib.request
 
 DEFAULT_BASE = "https://api.anthropic.com"
 DEFAULT_BETA = "managed-agents-2026-04-01"
+DEFAULT_TRACE_DIR = "~/.tracecap-traces"
+
+
+def _user_home(env) -> pathlib.Path:
+    return pathlib.Path(env.get("USER_PATH") or os.path.expanduser("~"))
 
 
 def _session_id(env) -> str | None:
@@ -45,7 +50,7 @@ def _session_id(env) -> str | None:
 
 
 def _sink_dir(env, session_id: str) -> pathlib.Path:
-    base = env.get("TRACE_DIR") or os.path.expanduser("~/.claude/traces")
+    base = env.get("TRACE_DIR") or DEFAULT_TRACE_DIR
     return pathlib.Path(os.path.expanduser(base)) / session_id
 
 
@@ -61,10 +66,11 @@ def _append(path: pathlib.Path, obj: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # Sink may hold sensitive verbatim content; keep it private even if Plane 2
     # creates the session dir before Plane 1 does.
-    try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
+    if os.name != "nt":
+        try:
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
 

@@ -1,0 +1,24 @@
+# tracedeck V1 — Grafana/OTel lane (Plane 3, ADR-grafana Decision 1-2)
+# Independent lifecycle: `docker compose --env-file ../.env up -d` / `down`
+# (run from this directory; --env-file points at the tracedeck-wide .env SSoT,
+# NOT a copy — this dir intentionally has no .env of its own)
+services:
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.28.0
+    container_name: tracedeck-otel-lgtm
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT}:3000"
+      - "127.0.0.1:${OTLP_GRPC_PORT}:4317"
+      - "127.0.0.1:${OTLP_HTTP_PORT}:4318"
+    environment:
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      # Claude Code's OTel exporter defaults to delta temporality; Prometheus's
+      # OTLP receiver only accepts cumulative unless this experimental flag is
+      # set (image's run-prometheus.sh already reads PROMETHEUS_EXTRA_ARGS).
+      # See docs/blackboard/tracedeck/phase-4/correctness-findings.md Finding 3.
+      PROMETHEUS_EXTRA_ARGS: "--enable-feature=otlp-deltatocumulative"
+    volumes:
+      - ./provisioning/dashboards:/otel-lgtm/grafana/conf/provisioning/dashboards:ro
+    restart: unless-stopped

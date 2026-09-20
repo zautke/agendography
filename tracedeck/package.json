@@ -1,0 +1,14 @@
+{
+  "name": "tracedeck",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "check": "pnpm --filter server run typecheck && pnpm --filter server run lint && pnpm --filter server run test && pnpm --filter server run build && pnpm --filter web run typecheck && pnpm --filter web run lint && pnpm --filter web run build",
+    "build": "pnpm --filter server run build && pnpm --filter web run build",
+    "start": "node server/dist/index.js",
+    "up": "docker compose --env-file .env -f compose.yml up -d --build",
+    "down": "docker compose --env-file .env -f compose.yml down"
+  }
+}

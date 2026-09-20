@@ -126,7 +126,11 @@ def sweep(sink, payload: dict, cfg) -> dict:
                 continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(str(src), str(dst))  # copies content (hardlink/symlink safe)
-            rel = str(dst.relative_to(sink.dir))
+            # Forward-slash-normalize: manifest.json is consumed by the Node.js
+            # adapter and diffed against the legacy sink's own as_posix() keys
+            # (trace-capture/lib/artifacts.py:68) — native '\' on Windows would
+            # break both consumers.
+            rel = dst.relative_to(sink.dir).as_posix()
             files.append({
                 "sink": rel, "src": str(src), "bytes": st.st_size,
                 "sha256": _sha256(dst), "mtime": schema.iso_from_epoch(st.st_mtime),

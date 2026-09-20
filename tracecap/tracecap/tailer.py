@@ -16,6 +16,7 @@ Must be called with the sink lock held (it mutates ``state`` and appends).
 from __future__ import annotations
 
 import os
+import pathlib
 
 from . import discover, schema
 
@@ -38,10 +39,16 @@ def _pull_source(sink, state: dict, relkey: str, path: str, payload: dict, cfg) 
     prev = sources.get(relkey)
     offset = 0
     lineno = 0
+    agent_id = None
+    spawn_depth = 0
+    parent_tool_use_id = None
 
     if prev is not None:
         offset = int(prev.get("offset", 0))
         lineno = int(prev.get("lineno", 0))
+        agent_id = prev.get("agent_id")
+        spawn_depth = prev.get("spawn_depth", 0)
+        parent_tool_use_id = prev.get("parent_tool_use_id")
         rewritten = st.st_ino != prev.get("inode") or st.st_size < offset
         if rewritten:
             state["seq"] = state.get("seq", 0) + 1
@@ -62,6 +69,16 @@ def _pull_source(sink, state: dict, relkey: str, path: str, payload: dict, cfg) 
         elif st.st_size == offset:
             return 0
 
+    if agent_id is None and relkey.startswith("subagents/"):
+        # First time this source is pulled: derive agent_id from the sidechain
+        # filename and read its .meta.json sidecar once (cached in `state`
+        # thereafter, never re-read per line — see architecture.md §3 item 1).
+        p = pathlib.Path(path)
+        agent_id = discover.agent_id_from(p)
+        meta = discover.read_agent_meta(p)
+        spawn_depth = int(meta.get("spawnDepth", 1) or 1)
+        parent_tool_use_id = meta.get("toolUseId")
+
     try:
         with open(path, "rb") as f:
             f.seek(offset)
@@ -69,14 +86,16 @@ def _pull_source(sink, state: dict, relkey: str, path: str, payload: dict, cfg) 
     except OSError:
         return 0
 
+    lineage = {"agent_id": agent_id, "spawn_depth": spawn_depth, "parent_tool_use_id": parent_tool_use_id}
+
     if not data:
-        sources[relkey] = {"offset": offset, "inode": st.st_ino, "size": st.st_size, "lineno": lineno}
+        sources[relkey] = {"offset": offset, "inode": st.st_ino, "size": st.st_size, "lineno": lineno, **lineage}
         return 0
 
     last_nl = data.rfind(b"\n")
     if last_nl == -1:
         # Only a partial line so far — do not advance.
-        sources[relkey] = {"offset": offset, "inode": st.st_ino, "size": st.st_size, "lineno": lineno}
+        sources[relkey] = {"offset": offset, "inode": st.st_ino, "size": st.st_size, "lineno": lineno, **lineage}
         return 0
 
     complete = data[: last_nl + 1]
@@ -97,7 +116,8 @@ def _pull_source(sink, state: dict, relkey: str, path: str, payload: dict, cfg) 
             obj = {"raw_text": text}
         state["seq"] = state.get("seq", 0) + 1
         env = schema.build_tail_envelope(
-            obj, payload.get("session_id"), relkey, n, state["seq"], cfg
+            obj, payload.get("session_id"), relkey, n, state["seq"], cfg,
+            agent_id=agent_id, spawn_depth=spawn_depth, parent_tool_use_id=parent_tool_use_id,
         )
         buf.append(schema.serialize(env))
 
@@ -109,5 +129,6 @@ def _pull_source(sink, state: dict, relkey: str, path: str, payload: dict, cfg) 
         "inode": st.st_ino,
         "size": st.st_size,
         "lineno": n,
+        **lineage,
     }
     return len(buf)

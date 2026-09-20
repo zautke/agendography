@@ -1,0 +1,300 @@
+{
+  "schema_version": 1,
+  "session_id": "dd5c43dc-3158-4d91-bacc-24a1457ba1fa",
+  "project_hash": "C--Users-devuser-dev-proj-b",
+  "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10835.jsonl",
+  "session_dir": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b",
+  "created_at": "2026-07-04T02:13:25Z",
+  "last_sync_at": "2026-07-07T06:47:48Z",
+  "last_reconcile_at": "2026-07-07T06:47:48Z",
+  "seq": 9210,
+  "sources": {
+    "synthetic": true,
+    "note": "sanitized-freeform-sources-10837"
+  },
+  "agents": {
+    "adotnet-sota-8c44baf33ed0f5aa": {
+      "agentType": "synthetic-agentType-10838",
+      "description": "synthetic-description-10839",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10840.jsonl"
+    },
+    "afrontend-sota-1744847b4a0f4954": {
+      "agentType": "synthetic-agentType-10841",
+      "description": "synthetic-description-10842",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10843.jsonl"
+    },
+    "atemporal-sota-27353e8837e13533": {
+      "agentType": "synthetic-agentType-10844",
+      "description": "synthetic-description-10845",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10846.jsonl"
+    },
+    "aad2d1cb4eaa545f5": {
+      "agentType": "synthetic-agentType-10847",
+      "description": "synthetic-description-10848",
+      "toolUseId": "synthetic-toolUseId-10849",
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10850.jsonl"
+    },
+    "afreemodel-sota-95d83275cb7318bf": {
+      "agentType": "synthetic-agentType-10851",
+      "description": "synthetic-description-10852",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10853.jsonl"
+    },
+    "aba71e6ea283a7262": {
+      "agentType": "synthetic-agentType-10854",
+      "description": "synthetic-description-10855",
+      "toolUseId": "synthetic-toolUseId-10856",
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10857.jsonl"
+    },
+    "a6844c29a0c319304": {
+      "agentType": "synthetic-agentType-10858",
+      "description": "synthetic-description-10859",
+      "toolUseId": "synthetic-toolUseId-10860",
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10861.jsonl"
+    },
+    "a9414ec51d762c28c": {
+      "agentType": "synthetic-agentType-10862",
+      "description": "synthetic-description-10863",
+      "toolUseId": "synthetic-toolUseId-10864",
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10865.jsonl"
+    },
+    "af9e01aef677e5da1": {
+      "agentType": "synthetic-agentType-10866",
+      "description": "synthetic-description-10867",
+      "toolUseId": "synthetic-toolUseId-10868",
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10869.jsonl"
+    },
+    "abackend-persistence-12f5da1f11b13e0c": {
+      "agentType": "synthetic-agentType-10870",
+      "description": "synthetic-description-10871",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10872.jsonl"
+    },
+    "areview-p1-2a42fbc0402208dd": {
+      "agentType": "synthetic-agentType-10873",
+      "description": "synthetic-description-10874",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10875.jsonl"
+    },
+    "abackend-registry-3c06951814b9dd1f": {
+      "agentType": "synthetic-agentType-10876",
+      "description": "synthetic-description-10877",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10878.jsonl"
+    },
+    "areview-p2-1f979a52d13e5b10": {
+      "agentType": "synthetic-agentType-10879",
+      "description": "synthetic-description-10880",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10881.jsonl"
+    },
+    "abackend-api-e664c2d3e5b2cb0e": {
+      "agentType": "synthetic-agentType-10882",
+      "description": "synthetic-description-10883",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10884.jsonl"
+    },
+    "aa86c590024dc0dc6": {
+      "agentType": "synthetic-agentType-10885",
+      "description": null,
+      "toolUseId": null,
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10886.jsonl"
+    },
+    "a1a3729aca5b78fa5": {
+      "agentType": "synthetic-agentType-10887",
+      "description": null,
+      "toolUseId": null,
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10888.jsonl"
+    },
+    "a3c06b432d55c92b7": {
+      "agentType": "synthetic-agentType-10889",
+      "description": null,
+      "toolUseId": null,
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10890.jsonl"
+    },
+    "a4ba9579ba4cfd794": {
+      "agentType": "synthetic-agentType-10891",
+      "description": null,
+      "toolUseId": null,
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10892.jsonl"
+    },
+    "a63f97ac5160ce1ee": {
+      "agentType": "synthetic-agentType-10893",
+      "description": null,
+      "toolUseId": null,
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10894.jsonl"
+    },
+    "acf22bee7c0d07f4b": {
+      "agentType": "synthetic-agentType-10895",
+      "description": null,
+      "toolUseId": null,
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10896.jsonl"
+    },
+    "ae820577a2c18ad6c": {
+      "agentType": "synthetic-agentType-10897",
+      "description": null,
+      "toolUseId": null,
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10898.jsonl"
+    },
+    "a48e517d0dc726beb": {
+      "agentType": "synthetic-agentType-10899",
+      "description": null,
+      "toolUseId": null,
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10900.jsonl"
+    },
+    "areview-p3-9f233615f2202322": {
+      "agentType": "synthetic-agentType-10901",
+      "description": "synthetic-description-10902",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10903.jsonl"
+    },
+    "abackend-runtime-0c9fc4ff83888eb9": {
+      "agentType": "synthetic-agentType-10904",
+      "description": "synthetic-description-10905",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10906.jsonl"
+    },
+    "areview-p4a-9df05d68883bb98f": {
+      "agentType": "synthetic-agentType-10907",
+      "description": "synthetic-description-10908",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10909.jsonl"
+    },
+    "aa582759b031da994": {
+      "agentType": "synthetic-agentType-10910",
+      "description": "synthetic-description-10911",
+      "toolUseId": "synthetic-toolUseId-10912",
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10913.jsonl"
+    },
+    "a65496a982f763059": {
+      "agentType": "synthetic-agentType-10914",
+      "description": "synthetic-description-10915",
+      "toolUseId": "synthetic-toolUseId-10916",
+      "spawnDepth": 1,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10917.jsonl"
+    },
+    "areview-p4b-12417aee564752e4": {
+      "agentType": "synthetic-agentType-10918",
+      "description": "synthetic-description-10919",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10920.jsonl"
+    },
+    "areview-p5-04d35bc1decadb1f": {
+      "agentType": "synthetic-agentType-10921",
+      "description": "synthetic-description-10922",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10923.jsonl"
+    },
+    "atest-suite-3f231e03047edb06": {
+      "agentType": "synthetic-agentType-10924",
+      "description": "synthetic-description-10925",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10926.jsonl"
+    },
+    "ahardening-11d43e2b8f36ca32": {
+      "agentType": "synthetic-agentType-10927",
+      "description": "synthetic-description-10928",
+      "toolUseId": null,
+      "spawnDepth": 0,
+      "resolvedModel": null,
+      "parent_agent_id": null,
+      "transcript_path": "C:\\Users\\devuser\\.claude\\projects\\C--Users-devuser-dev-proj-b\\synthetic-10929.jsonl"
+    }
+  },
+  "artifacts": {
+    "synthetic": true,
+    "note": "sanitized-freeform-artifacts-10930"
+  }
+}

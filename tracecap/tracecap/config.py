@@ -27,6 +27,11 @@ def _int(env: dict, name: str, default: int) -> int:
         return default
 
 
+def _user_home(env: dict) -> pathlib.Path:
+    root = env.get("CLAUDE_HOME") or env.get("USER_PATH") or env.get("USER_DIR") or "~"
+    return pathlib.Path(os.path.expanduser(root))
+
+
 class Config:
     """Resolved runtime configuration (read once per hook invocation)."""
 
@@ -42,9 +47,7 @@ class Config:
         self.hashchain = _bool(env, "TRACE_HASHCHAIN", False)
         self.otel = _bool(env, "TRACE_OTEL", False)
 
-        self.claude_home = pathlib.Path(
-            os.path.expanduser(env.get("CLAUDE_HOME") or "~/.claude")
-        )
+        self.claude_home = _user_home(env)
         trace_dir = env.get("TRACE_DIR") or str(self.claude_home / "traces")
         self.trace_dir = pathlib.Path(os.path.expanduser(trace_dir))
 

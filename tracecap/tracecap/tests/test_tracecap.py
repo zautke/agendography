@@ -114,6 +114,73 @@ def test_subagent_discovery(tmp: pathlib.Path) -> None:
     check("subagent: sidechain discovered & tailed", len(sub_tail) == 1, str(len(sub_tail)))
 
 
+def test_encode_cwd_windows_fallback(tmp: pathlib.Path) -> None:
+    """Pinned to this host's actual, empirically-observed ~/.claude/projects
+    naming (ADR-capture-port.md §2 item 6): drive-letter ':' and the leading
+    '.' of a dotfile-named project dir both collapse to '-', not just os.sep."""
+    from tracecap.discover import encode_cwd
+    check(
+        "encode_cwd: matches real Claude Code slug for C:\\Users\\me\\.agents",
+        encode_cwd(r"C:\Users\me\.agents") == "C--Users-me--agents",
+        encode_cwd(r"C:\Users\me\.agents"),
+    )
+
+
+def test_user_dir_fallback(tmp: pathlib.Path) -> None:
+    from tracecap.config import Config
+
+    home = tmp / "win-user"
+    cfg = Config({"USER_DIR": str(home)})
+    check("config: USER_DIR maps to claude_home", cfg.claude_home == home, str(cfg.claude_home))
+    check("config: USER_DIR maps to trace dir", cfg.trace_dir == home / "traces", str(cfg.trace_dir))
+
+
+def test_subagent_lineage(tmp: pathlib.Path) -> None:
+    """A0_3b: agent_id/spawn_depth/parent_tool_use_id stamped onto the tail
+    envelope from the sidechain filename + its real .meta.json sidecar shape
+    (grounded in an actual sidecar sampled from this host's
+    ~/.claude/projects/C--Users-me/.../subagents/agent-a5c203f03dab77a47.meta.json:
+    {"agentType":"general-purpose","description":"...","toolUseId":"call_0ihudwkl","spawnDepth":1})."""
+    sid = "sess-lineage"
+    trace_dir = tmp / "traces"
+    proj = tmp / "proj-lineage"
+    (proj / sid / "subagents").mkdir(parents=True, exist_ok=True)
+    transcript = proj / f"{sid}.jsonl"
+    transcript.write_text(json.dumps({"type": "assistant", "uuid": "root0"}) + "\n", encoding="utf-8")
+
+    agent_hex = "a5c203f03dab77a47"
+    sub = proj / sid / "subagents" / f"agent-{agent_hex}.jsonl"
+    sub.write_text(json.dumps({"type": "user", "isSidechain": True, "uuid": "sub0"}) + "\n", encoding="utf-8")
+    meta = proj / sid / "subagents" / f"agent-{agent_hex}.meta.json"
+    meta.write_text(json.dumps({
+        "agentType": "general-purpose",
+        "description": "Research multi-agent orchestration SOTA",
+        "toolUseId": "call_0ihudwkl",
+        "spawnDepth": 1,
+    }), encoding="utf-8")
+
+    payload = {"session_id": sid, "hook_event_name": "SubagentStop", "cwd": "/x",
+               "reason": "done", "transcript_path": str(transcript)}
+    run_entry(payload, {"TRACE_DIR": str(trace_dir)})
+    evs = read_events(trace_dir / sid)
+
+    sub_tail = [e for e in evs if e.get("tail_source", "").startswith("subagents/")]
+    check("lineage: subagent tail line present", len(sub_tail) == 1, str(len(sub_tail)))
+    if sub_tail:
+        e = sub_tail[0]
+        check("lineage: agent_id from filename", e.get("agent_id") == agent_hex, str(e.get("agent_id")))
+        check("lineage: spawn_depth from sidecar", e.get("spawn_depth") == 1, str(e.get("spawn_depth")))
+        check("lineage: parent_tool_use_id from sidecar",
+              e.get("parent_tool_use_id") == "call_0ihudwkl", str(e.get("parent_tool_use_id")))
+
+    root_tail = [e for e in evs if e.get("tail_source") == "transcript.jsonl"]
+    check("lineage: root session tail line present", len(root_tail) == 1, str(len(root_tail)))
+    if root_tail:
+        r = root_tail[0]
+        check("lineage: root session agent_id is null", r.get("agent_id") is None, str(r.get("agent_id")))
+        check("lineage: root session spawn_depth is 0", r.get("spawn_depth") == 0, str(r.get("spawn_depth")))
+
+
 def test_concurrency(tmp: pathlib.Path) -> None:
     sid = "sess-conc"
     trace_dir = tmp / "traces"
@@ -207,6 +274,65 @@ def test_sweep(tmp: pathlib.Path) -> None:
     check("sweep: sha256 matches", want == got)
 
 
+def test_spill_seq_rewrite(tmp: pathlib.Path) -> None:
+    """M1 (correctness-findings.md #2): a spilled (lock-timeout) event's
+    sentinel seq=-1 must be rewritten to a real, monotonic seq when
+    merge_spills() folds it back in, and .offsets.json must advance past it
+    -- otherwise the event is permanently invisible to any `seq>since`
+    dashboard reconnect filter. Also pins the ordering guarantee: spills are
+    re-stamped by ascending envelope ts, not by which pid's spill file
+    happens to sort first alphabetically."""
+    from tracecap import writer as writer_mod
+
+    sid = "sess-spill"
+    trace_dir = tmp / "traces"
+    sink = writer_mod.Sink(trace_dir / sid)
+    sink.ensure()
+
+    # One normal, locked+sequenced append (mirrors a real hook firing) so
+    # the merge must continue the seq counter, not start it from scratch.
+    with sink.lock() as acquired:
+        check("spill-test: setup lock acquired", acquired)
+        state = sink.load_state()
+        state["seq"] = state.get("seq", 0) + 1
+        env = {"v": 1, "ts": "2026-07-07T10:00:00.000001+00:00", "seq": state["seq"],
+               "session_id": sid, "event": "PreToolUse"}
+        sink.append(json.dumps(env, separators=(",", ":")) + "\n")
+        sink.save_state(state)
+
+    # Two spilled (lock-timeout) events in two different pid files, filed in
+    # an order that's the REVERSE of their capture ts -- proves the merge
+    # sorts by ts, not by filename/pid or append order.
+    spill_b = {"v": 1, "ts": "2026-07-07T10:00:02.000000+00:00", "seq": -1,
+               "session_id": sid, "event": "PostToolUse", "tool_name": "B"}
+    spill_a = {"v": 1, "ts": "2026-07-07T10:00:01.000000+00:00", "seq": -1,
+               "session_id": sid, "event": "PostToolUse", "tool_name": "A"}
+    sink.append_spill(json.dumps(spill_b, separators=(",", ":")) + "\n")  # this pid's file
+    (sink.dir / "events.spill.999999.jsonl").write_text(
+        json.dumps(spill_a, separators=(",", ":")) + "\n", encoding="utf-8")
+
+    merged = sink.merge_spills()
+    check("spill: two lines merged", merged == 2, str(merged))
+    check("spill: spill files removed after merge",
+          list(sink.dir.glob("events.spill.*.jsonl")) == [])
+
+    lines = [json.loads(ln) for ln in sink.events_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    seqs = [e["seq"] for e in lines]
+    check("spill: no seq=-1 remains", all(s != -1 for s in seqs), str(seqs))
+    check("spill: all seq positive", all(s > 0 for s in seqs), str(seqs))
+    check("spill: all seq unique", len(set(seqs)) == len(seqs), str(seqs))
+    check("spill: seq strictly monotonic", seqs == sorted(seqs), str(seqs))
+
+    by_tool = {e["tool_name"]: e["seq"] for e in lines if e["event"] == "PostToolUse"}
+    check("spill: both spilled events present", set(by_tool) == {"A", "B"}, str(by_tool))
+    check("spill: ordering guarantee -- earlier ts (A) got the lower seq",
+          by_tool.get("A", 0) < by_tool.get("B", 0), str(by_tool))
+
+    state_after = json.loads(sink.state_path.read_text(encoding="utf-8"))
+    check(".offsets.json seq advanced past merged lines",
+          state_after["seq"] == max(seqs), str(state_after))
+
+
 def test_non_block(tmp: pathlib.Path) -> None:
     trace_dir = tmp / "traces"
     env = dict(os.environ); env["TRACE_DIR"] = str(trace_dir)
@@ -226,7 +352,9 @@ def test_non_block(tmp: pathlib.Path) -> None:
 def main() -> int:
     tests = [
         test_envelope_verbatim, test_tailer, test_subagent_discovery,
-        test_concurrency, test_rewrite, test_sweep, test_non_block,
+        test_encode_cwd_windows_fallback, test_user_dir_fallback, test_subagent_lineage,
+        test_concurrency, test_rewrite, test_sweep, test_spill_seq_rewrite,
+        test_non_block,
     ]
     for t in tests:
         with tempfile.TemporaryDirectory() as d:

@@ -1,0 +1,173 @@
+{
+  "uid": "tracedeck-traces",
+  "title": "Claude Code Traces",
+  "description": "Tempo/TraceQL, hand-built (no community precedent \u2014 research-memo.md \u00a74/\u00a77). Near-real-time (5s poll), never \"live\". Program-critical caveat: issue #53954 (won't-fix) means panels 1-2 show nothing for Agent-SDK/stream-json invoked sessions \u2014 only claude_code.llm_request (panel 5) survives for those. Interactive/-p sessions show the full span tree.",
+  "tags": [
+    "tracedeck",
+    "claude-code",
+    "otel",
+    "traces"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "editable": true,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Recent interactions",
+      "description": "Root claude_code.interaction spans. Click a row to drill into Grafana's native trace waterfall view. Empty for Agent-SDK/stream-json sessions (#53954).",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "queryType": "traceql",
+          "query": "{ name = \"claude_code.interaction\" }",
+          "limit": 50,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Trace waterfall drill-in",
+      "description": "Same query as panel 1 \u2014 the waterfall/full trace view is Grafana's built-in per-trace-ID drill-in (click any row above or in this panel), not a second query. Kept as its own panel per grafana-dashboards-plan.md for a dedicated, larger drill-in surface.",
+      "type": "traces",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "queryType": "traceql",
+          "query": "${traceId}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Tool-span top-N by call count",
+      "description": "TraceQL metrics aggregation over claude_code.tool spans, grouped by tool_name.",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "queryType": "traceql",
+          "query": "{ name = \"claude_code.tool\" } | count_over_time() by (span.tool_name)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Span duration distribution",
+      "description": "Heatmap of span durations across all claude_code.* span kinds (interaction, llm_request, tool, tool.execution, tool.blocked_on_user) \u2014 spot slow LLM calls vs slow tool calls at a glance. Uses TraceQL metrics histogram_over_time; verify Tempo 2.10.5 accepts this before relying on it (metrics extension is TraceQL, evolving faster than search syntax).",
+      "type": "heatmap",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "queryType": "traceql",
+          "query": "{ name =~ \"claude_code\\\\..*\" } | histogram_over_time(duration)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "LLM request detail",
+      "description": "Survives regardless of invocation mode (llm_request span is emitted even for Agent-SDK/stream-json sessions, #53954). Column bindings CORRECTED 2026-07-07 against a live span payload (CLI 2.1.202): token counts are flat span.input_tokens/span.output_tokens attributes, NOT namespaced under gen_ai.usage.* as originally planned \u2014 gen_ai.request.model and ttft_ms were confirmed correct as planned.",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 28
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "queryType": "traceql",
+          "query": "{ name = \"claude_code.llm_request\" } | select(span.gen_ai.request.model, span.ttft_ms, span.input_tokens, span.output_tokens)",
+          "limit": 50,
+          "refId": "A"
+        }
+      ]
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "traceId",
+        "label": "Trace ID (paste from Recent interactions)",
+        "type": "textbox",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "query": ""
+      }
+    ]
+  }
+}

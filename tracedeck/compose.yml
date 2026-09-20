@@ -1,0 +1,78 @@
+name: tracedeck
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        GRAFANA_PORT: ${GRAFANA_PORT}
+        GRAFANA_DASH_METRICS_UID: ${GRAFANA_DASH_METRICS_UID}
+        GRAFANA_DASH_TRACES_UID: ${GRAFANA_DASH_TRACES_UID}
+    container_name: tracedeck-app
+    environment:
+      TRACEDECK_SERVER_HOST: 0.0.0.0
+      TRACEDECK_SERVER_PORT: 14550
+      TRACE_DIR: /traces/current
+      TRACE_ROOT: /traces/legacy
+      WEB_ROOT: /app/web/dist
+      # The registry drains every session on disk into memory at boot
+      # (sessions.ts scanExisting -> ensureSession -> pollSession), so heap
+      # scales with total sink volume, not with what a client is viewing.
+      # Node's ~2 GB default cap was reached at ~1800 sessions on 2026-09-18
+      # and the server entered a crash loop (12 restarts, "Reached heap limit").
+      # ponytail: raising the cap buys headroom proportional to sink growth --
+      # the durable fix is sink retention plus lazy per-session hydration.
+      NODE_OPTIONS: --max-old-space-size=8192
+    mem_limit: 10g
+    ports:
+      - "0.0.0.0:${TRACEDECK_WEB_PORT}:14550"
+    volumes:
+      - type: bind
+        source: ${TRACE_DIR}
+        target: /traces/current
+        read_only: true
+      - type: bind
+        source: ${TRACE_ROOT}
+        target: /traces/legacy
+        read_only: true
+    restart: unless-stopped
+
+  otel-gateway:
+    image: otel/opentelemetry-collector-contrib:0.151.0
+    container_name: tracedeck-otel-gateway
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    environment:
+      OTEL_INGEST_KEY: ${OTEL_INGEST_KEY}
+    ports:
+      - "0.0.0.0:${OTLP_GRPC_PORT}:4317"
+      - "0.0.0.0:${OTLP_HTTP_PORT}:4318"
+    volumes:
+      - ./otel/collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      otel-lgtm:
+        condition: service_healthy
+    restart: unless-stopped
+
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.28.0
+    container_name: tracedeck-otel-lgtm
+    ports:
+      - "0.0.0.0:${GRAFANA_PORT}:3000"
+    environment:
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      PROMETHEUS_EXTRA_ARGS: "--enable-feature=otlp-deltatocumulative"
+    volumes:
+      - lgtm-data:/data
+      - ./grafana/provisioning/dashboards:/otel-lgtm/grafana/conf/provisioning/dashboards:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  lgtm-data:
+    name: tracedeck-lgtm-data

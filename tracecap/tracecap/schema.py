@@ -83,8 +83,19 @@ def build_tail_envelope(
     seq: int,
     cfg=None,
     ts: str | None = None,
+    agent_id: str | None = None,
+    spawn_depth: int = 0,
+    parent_tool_use_id: str | None = None,
 ) -> dict:
-    """Envelope for a line lifted verbatim from a transcript / sidechain file."""
+    """Envelope for a line lifted verbatim from a transcript / sidechain file.
+
+    ``agent_id``/``spawn_depth``/``parent_tool_use_id`` stamp subagent lineage
+    (parity with the legacy sink's ``source.agent_id`` etc.): the root session
+    source passes ``agent_id=None, spawn_depth=0`` (matching legacy's own
+    root-session convention); a subagent sidechain source passes the id derived
+    from its filename plus ``spawnDepth``/``toolUseId`` read from its
+    ``.meta.json`` sidecar (see discover.agent_id_from / read_agent_meta).
+    """
     event = None
     tool_name = None
     if isinstance(line_obj, dict):
@@ -107,6 +118,9 @@ def build_tail_envelope(
         "source": "tail",
         "tail_source": tail_source,
         "tail_lineno": tail_lineno,
+        "agent_id": agent_id,
+        "spawn_depth": spawn_depth,
+        "parent_tool_use_id": parent_tool_use_id,
         "raw": _maybe_transform(line_obj, cfg),
     }
 
