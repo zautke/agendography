@@ -18,8 +18,11 @@ export interface SseHandle {
  *  every already-known session at its current cursor except the one they
  *  actually want backlog for, so the connection doesn't replay every
  *  session's full history on every connect (see sessionStream.ts). */
-export function connectSse(onFatalError: () => void, since?: string): SseHandle {
-  const url = since ? `/api/stream?since=${encodeURIComponent(since)}` : "/api/stream";
+export function connectSse(onFatalError: () => void, since?: string, session?: string): SseHandle {
+  const params = new URLSearchParams();
+  if (since) params.set("since", since);
+  if (session) params.set("session", session);
+  const url = params.size ? `/api/stream?${params}` : "/api/stream";
   const es = new EventSource(url);
 
   es.addEventListener("session-list", (e) => {
