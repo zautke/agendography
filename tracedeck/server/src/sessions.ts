@@ -350,41 +350,54 @@ export class SessionRegistry extends EventEmitter {
     }
   }
 
+  // Each poll returns one chunk of a tailer's backlog, so a session's catch-up
+  // is a loop of bounded batches (the history ring keeps only MAX_EVENTS) rather
+  // than every line of a multi-GB file held in one array.
   private pollLegacy(state: SessionState): void {
     const { events, control } = state.legacyTailers as NonNullable<SessionState["legacyTailers"]>;
-    const eventLines = events.poll().lines;
-    const controlLines = control.poll().lines;
-    const eventEnvs = eventLines
-      .map((l) => parseLegacyLine(l.text, "events"))
-      .filter((x): x is LegacyEnvelope => x !== null);
-    const controlEnvs = controlLines
-      .map((l) => parseLegacyLine(l.text, "control"))
-      .filter((x): x is LegacyEnvelope => x !== null);
-    const merged = mergeLegacyEnvelopes(eventEnvs, controlEnvs);
-    for (const env of merged) {
-      const dashEvent = legacyToDashEvent(env);
-      if (dashEvent) this.recordAndEmit(state, dashEvent);
+    for (;;) {
+      const ev = events.poll();
+      const ct = control.poll();
+      const eventEnvs = ev.lines
+        .map((l) => parseLegacyLine(l.text, "events"))
+        .filter((x): x is LegacyEnvelope => x !== null);
+      const controlEnvs = ct.lines
+        .map((l) => parseLegacyLine(l.text, "control"))
+        .filter((x): x is LegacyEnvelope => x !== null);
+      for (const env of mergeLegacyEnvelopes(eventEnvs, controlEnvs)) {
+        const dashEvent = legacyToDashEvent(env);
+        if (dashEvent) this.recordAndEmit(state, dashEvent);
+      }
+      if (!ev.more && !ct.more) break;
     }
   }
 
   private pollTracecap(state: SessionState): void {
     const { events, stream } = state.tracecapTailers as NonNullable<SessionState["tracecapTailers"]>;
-    for (const line of events.poll().lines) {
-      const rec = parseTracecapLine(line.text);
-      if (!rec) continue;
-      const dashEvent = tracecapToDashEvent(rec);
-      if (dashEvent) this.recordAndEmit(state, dashEvent);
+    for (;;) {
+      const ev = events.poll();
+      for (const line of ev.lines) {
+        const rec = parseTracecapLine(line.text);
+        if (!rec) continue;
+        const dashEvent = tracecapToDashEvent(rec);
+        if (dashEvent) this.recordAndEmit(state, dashEvent);
+      }
+      if (!ev.more) break;
     }
-    for (const line of stream.poll().lines) {
-      const lineNo = state.streamLineNo++;
-      const dashEvent = tracecapStreamToDashEvent(
-        line.text,
-        state.sessionId,
-        lineNo,
-        path.join(state.dir, "eventstream.jsonl"),
-        new Date().toISOString(),
-      );
-      if (dashEvent) this.recordAndEmit(state, dashEvent, true);
+    for (;;) {
+      const st = stream.poll();
+      for (const line of st.lines) {
+        const lineNo = state.streamLineNo++;
+        const dashEvent = tracecapStreamToDashEvent(
+          line.text,
+          state.sessionId,
+          lineNo,
+          path.join(state.dir, "eventstream.jsonl"),
+          new Date().toISOString(),
+        );
+        if (dashEvent) this.recordAndEmit(state, dashEvent, true);
+      }
+      if (!st.more) break;
     }
   }
 

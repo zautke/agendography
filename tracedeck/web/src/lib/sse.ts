@@ -14,10 +14,11 @@ export interface SseHandle {
  *  consumer beyond the session-list badge fields already on SessionSummary).
  *
  *  `since` (optional): the `since=` query value (sse-protocol.md §1/§2,
- *  comma-separated `sink:sessionId:seq` cursors). Callers use this to pin
- *  every already-known session at its current cursor except the one they
- *  actually want backlog for, so the connection doesn't replay every
- *  session's full history on every connect (see sessionStream.ts). */
+ *  comma-separated `sink:sessionId:seq` cursors) for resuming a stream.
+ *  `session` (optional): `sink:sessionId`; the server then limits backlog,
+ *  live events and manifest frames to that one session (see
+ *  sessionStream.ts), which keeps the URL constant-size however many
+ *  sessions the host holds. */
 export function connectSse(onFatalError: () => void, since?: string, session?: string): SseHandle {
   const params = new URLSearchParams();
   if (since) params.set("since", since);

@@ -17,6 +17,8 @@ export interface TailResult {
    *  restart reusing a path) was detected. Cursor and partial-line buffer are
    *  reset to 0 before this poll's read. */
   rewritten: boolean;
+  /** True when unread bytes remain after this poll (backlog larger than one chunk). */
+  more: boolean;
 }
 
 /**
@@ -24,6 +26,9 @@ export interface TailResult {
  * partial-line case (writer flushed mid-line) by buffering the incomplete
  * tail and re-prepending it on the next poll, so a line is only ever
  * returned once it is `\n`-terminated.
+ *
+ * One poll reads at most `chunkBytes`, so peak memory is one chunk's lines
+ * however large the backlog; callers loop while `more` is true.
  */
 /** Bytes read per syscall. Keeps every decode far below V8's ~512 MB string cap. */
 const DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024;
@@ -50,7 +55,7 @@ export class FileTailer {
       ino = stat.ino;
     } catch {
       // File does not exist yet (e.g. control.jsonl before the first hook fires).
-      return { lines: [], rewritten: false };
+      return { lines: [], rewritten: false, more: false };
     }
 
     let rewritten = false;
@@ -63,33 +68,29 @@ export class FileTailer {
 
     const lines: TailLine[] = [];
     if (size <= this.offset) {
-      return { lines, rewritten };
+      return { lines, rewritten, more: false };
     }
 
-    // ponytail: still returns the whole backlog's lines in one array; cap lines
-    // per poll if a multi-GB backlog ever exhausts the heap.
+    const chunk = Buffer.alloc(Math.min(this.chunkBytes, size - this.offset));
     const fd = openSync(this.filePath, "r");
+    let n: number;
     try {
-      while (this.offset < size) {
-        const chunk = Buffer.alloc(Math.min(this.chunkBytes, size - this.offset));
-        const n = readSync(fd, chunk, 0, chunk.length, this.offset);
-        if (n === 0) break;
-        let lineStart = this.offset - this.pending.length;
-        let data = Buffer.concat([this.pending, chunk.subarray(0, n)]);
-        let nl: number;
-        while ((nl = data.indexOf(NEWLINE)) !== -1) {
-          if (nl > 0) lines.push({ text: data.toString("utf8", 0, nl), byteOffset: lineStart });
-          lineStart += nl + 1;
-          data = data.subarray(nl + 1);
-        }
-        this.pending = Buffer.from(data);
-        this.offset += n;
-      }
+      n = readSync(fd, chunk, 0, chunk.length, this.offset);
     } finally {
       closeSync(fd);
     }
+    let lineStart = this.offset - this.pending.length;
+    let data = Buffer.concat([this.pending, chunk.subarray(0, n)]);
+    let nl: number;
+    while ((nl = data.indexOf(NEWLINE)) !== -1) {
+      if (nl > 0) lines.push({ text: data.toString("utf8", 0, nl), byteOffset: lineStart });
+      lineStart += nl + 1;
+      data = data.subarray(nl + 1);
+    }
+    this.pending = Buffer.from(data);
+    this.offset += n;
 
-    return { lines, rewritten };
+    return { lines, rewritten, more: this.offset < size };
   }
 
   /** Current read cursor, for diagnostics/tests only — never persisted. */

@@ -87,9 +87,18 @@ describe("FileTailer", () => {
     // ERR_STRING_TOO_LONG; a tiny chunk size exercises the same boundary logic.
     writeFileSync(filePath, '{"a":1}\n{"b":"é"}\n{"c":3}\n');
     const tailer = new FileTailer(filePath, 3);
-    const result = tailer.poll();
-    expect(result.lines.map((l) => l.text)).toEqual(['{"a":1}', '{"b":"é"}', '{"c":3}']);
-    expect(result.lines.map((l) => l.byteOffset)).toEqual([0, 8, 19]);
+    const lines = [];
+    let more = true;
+    let polls = 0;
+    while (more) {
+      const r = tailer.poll();
+      lines.push(...r.lines);
+      more = r.more;
+      polls++;
+    }
+    expect(polls).toBeGreaterThan(1); // peak memory is one chunk, not the file
+    expect(lines.map((l) => l.text)).toEqual(['{"a":1}', '{"b":"é"}', '{"c":3}']);
+    expect(lines.map((l) => l.byteOffset)).toEqual([0, 8, 19]);
   });
 
   it("keeps a multibyte character intact when a partial line spans polls", () => {
