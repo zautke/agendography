@@ -25,12 +25,21 @@ export interface TailResult {
  * tail and re-prepending it on the next poll, so a line is only ever
  * returned once it is `\n`-terminated.
  */
+/** Bytes read per syscall. Keeps every decode far below V8's ~512 MB string cap. */
+const DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024;
+const NEWLINE = 0x0a;
+
 export class FileTailer {
   private offset = 0;
-  private buffer = "";
+  /** Undecoded bytes of the trailing partial line, so a multibyte character
+   *  split across reads is decoded whole once its line is complete. */
+  private pending: Buffer = Buffer.alloc(0);
   private lastIno: number | bigint | null = null;
 
-  constructor(private readonly filePath: string) {}
+  constructor(
+    private readonly filePath: string,
+    private readonly chunkBytes = DEFAULT_CHUNK_BYTES,
+  ) {}
 
   poll(): TailResult {
     let size: number;
@@ -48,38 +57,37 @@ export class FileTailer {
     if (this.lastIno !== null && (ino !== this.lastIno || size < this.offset)) {
       rewritten = true;
       this.offset = 0;
-      this.buffer = "";
+      this.pending = Buffer.alloc(0);
     }
     this.lastIno = ino;
 
+    const lines: TailLine[] = [];
     if (size <= this.offset) {
-      return { lines: [], rewritten };
+      return { lines, rewritten };
     }
 
-    const toRead = size - this.offset;
-    const chunk = Buffer.alloc(toRead);
+    // ponytail: still returns the whole backlog's lines in one array; cap lines
+    // per poll if a multi-GB backlog ever exhausts the heap.
     const fd = openSync(this.filePath, "r");
     try {
-      readSync(fd, chunk, 0, toRead, this.offset);
+      while (this.offset < size) {
+        const chunk = Buffer.alloc(Math.min(this.chunkBytes, size - this.offset));
+        const n = readSync(fd, chunk, 0, chunk.length, this.offset);
+        if (n === 0) break;
+        let lineStart = this.offset - this.pending.length;
+        let data = Buffer.concat([this.pending, chunk.subarray(0, n)]);
+        let nl: number;
+        while ((nl = data.indexOf(NEWLINE)) !== -1) {
+          if (nl > 0) lines.push({ text: data.toString("utf8", 0, nl), byteOffset: lineStart });
+          lineStart += nl + 1;
+          data = data.subarray(nl + 1);
+        }
+        this.pending = Buffer.from(data);
+        this.offset += n;
+      }
     } finally {
       closeSync(fd);
     }
-
-    const startByteOffset = this.offset - Buffer.byteLength(this.buffer, "utf8");
-    const text = this.buffer + chunk.toString("utf8");
-    const parts = text.split("\n");
-
-    const lines: TailLine[] = [];
-    let consumed = 0;
-    for (let i = 0; i < parts.length - 1; i++) {
-      const line = parts[i] ?? "";
-      if (line.length > 0) {
-        lines.push({ text: line, byteOffset: startByteOffset + consumed });
-      }
-      consumed += Buffer.byteLength(line, "utf8") + 1; // +1 for the \n
-    }
-    this.buffer = parts[parts.length - 1] ?? "";
-    this.offset += toRead;
 
     return { lines, rewritten };
   }

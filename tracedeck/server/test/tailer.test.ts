@@ -81,4 +81,24 @@ describe("FileTailer", () => {
     const second = tailer.poll();
     expect(second.lines[0]?.byteOffset).toBe(7); // "aaa\nbb\n" = 7 bytes
   });
+
+  it("reads a backlog larger than one chunk without decoding it as one string", () => {
+    // A >512 MB backlog used to be decoded in one toString() and crash boot with
+    // ERR_STRING_TOO_LONG; a tiny chunk size exercises the same boundary logic.
+    writeFileSync(filePath, '{"a":1}\n{"b":"é"}\n{"c":3}\n');
+    const tailer = new FileTailer(filePath, 3);
+    const result = tailer.poll();
+    expect(result.lines.map((l) => l.text)).toEqual(['{"a":1}', '{"b":"é"}', '{"c":3}']);
+    expect(result.lines.map((l) => l.byteOffset)).toEqual([0, 8, 19]);
+  });
+
+  it("keeps a multibyte character intact when a partial line spans polls", () => {
+    const bytes = Buffer.from('{"b":"é"}\n');
+    const split = bytes.indexOf(0xc3) + 1; // cut inside the 2-byte é
+    writeFileSync(filePath, bytes.subarray(0, split));
+    const tailer = new FileTailer(filePath);
+    expect(tailer.poll().lines).toEqual([]);
+    appendFileSync(filePath, bytes.subarray(split));
+    expect(tailer.poll().lines.map((l) => l.text)).toEqual(['{"b":"é"}']);
+  });
 });
