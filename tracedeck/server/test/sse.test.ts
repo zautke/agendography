@@ -143,9 +143,16 @@ describe("SSE catch-up (C1 regression — correctness-findings.md Finding 1)", (
     registerSseRoute(app, registry as unknown as SessionRegistry);
 
     const res = await app.request("/api/stream?session=tracecap:A");
+    // Manifest frames arrive after the backlog, via the live handler.
+    setTimeout(() => {
+      registry.emit("manifest", { sink: "tracecap", sessionId: "A", seq: 9 });
+      registry.emit("manifest", { sink: "tracecap", sessionId: "B", seq: 9 });
+    }, 50);
     const ids = await collectSseIds(res);
+    expect(ids).toContain("tracecap:A:9");
+    expect(ids).not.toContain("tracecap:B:9");
     // B's backlog and B's live event (injected by FakeRegistry mid-replay) are both filtered.
     expect(ids.filter((id) => id.startsWith("tracecap:B:"))).toEqual([]);
-    expect(ids.filter((id) => id.startsWith("tracecap:A:"))).toEqual(["tracecap:A:1", "tracecap:A:2"]);
+    expect(ids.filter((id) => id.startsWith("tracecap:A:"))).toEqual(["tracecap:A:1", "tracecap:A:2", "tracecap:A:9"]);
   });
 });

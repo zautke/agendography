@@ -116,6 +116,7 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
         void stream.writeSSE({ event: "session-list", data: sessionListPayload(registry) }).catch(() => undefined);
       };
       const onManifest = (m: { sink: Sink; sessionId: string; seq: number }): void => {
+        if (!inScope(m.sink, m.sessionId)) return;
         void stream
           .writeSSE({
             event: "manifest",
