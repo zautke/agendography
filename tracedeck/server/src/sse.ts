@@ -42,6 +42,11 @@ function sessionListPayload(registry: SessionRegistry): string {
 export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
   app.get("/api/stream", (c) => {
     const since = parseSince(c.req.query("since") ?? null);
+    // `session=<sink:sessionId>` scopes backlog AND live events to one session.
+    // Replaces pinning every other session via `since=`, whose URL grows with
+    // the session count and blows Node's 16 KB header limit (HTTP 431).
+    const only = c.req.query("session") ?? null;
+    const inScope = (sink: string, sessionId: string): boolean => only === null || only === `${sink}:${sessionId}`;
 
     return streamSSE(c, async (stream) => {
       // C1 fix (correctness-findings.md Finding 1): the backlog loop below
@@ -77,6 +82,7 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
       let buffering = true;
       const liveBuffer: DashEvent[] = [];
       const onLiveEvent = (e: DashEvent): void => {
+        if (!inScope(e.sink, e.sessionId)) return;
         if (buffering) {
           liveBuffer.push(e);
         } else {
@@ -88,6 +94,7 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
       await stream.writeSSE({ event: "session-list", data: sessionListPayload(registry) });
 
       for (const info of registry.listSessions()) {
+        if (!inScope(info.sink, info.sessionId)) continue;
         const cursor = since.byKey.get(`${info.sink}:${info.sessionId}`) ?? since.bySessionId.get(info.sessionId);
         const backlog =
           cursor !== undefined
@@ -109,6 +116,7 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
         void stream.writeSSE({ event: "session-list", data: sessionListPayload(registry) }).catch(() => undefined);
       };
       const onManifest = (m: { sink: Sink; sessionId: string; seq: number }): void => {
+        if (!inScope(m.sink, m.sessionId)) return;
         void stream
           .writeSSE({
             event: "manifest",
