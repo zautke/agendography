@@ -90,7 +90,10 @@ export class FileTailer {
     this.pending = Buffer.from(data);
     this.offset += n;
 
-    return { lines, rewritten, more: this.offset < size };
+    // A zero-byte read below the stat'd size (truncated after stat, or a bind
+    // mount reporting a stale size) must end the caller's drain loop, or it
+    // spins forever with the event loop blocked.
+    return { lines, rewritten, more: n > 0 && this.offset < size };
   }
 
   /** Current read cursor, for diagnostics/tests only — never persisted. */
