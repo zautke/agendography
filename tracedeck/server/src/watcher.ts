@@ -10,6 +10,7 @@ export interface SinkWatcherHandlers {
   onSessionAdded: (sessionId: string) => void;
   onSessionRemoved: (sessionId: string) => void;
   onFileChanged: (sessionId: string, fileName: string) => void;
+  onReady?: () => void;
 }
 
 /** Splits a path relative to `root` into [sessionId, fileName?] iff it is
@@ -57,6 +58,7 @@ export function watchSinkRoot(_sink: Sink, root: string, handlers: SinkWatcherHa
     const split = splitRelative(root, filePath);
     if (split && split[1] !== undefined) handlers.onFileChanged(split[0], split[1]);
   });
+  watcher.on("ready", () => handlers.onReady?.());
 
   return watcher;
 }
