@@ -104,7 +104,7 @@ export class SessionRegistry extends EventEmitter {
         onSessionAdded: (id) => this.ensureSession("tracecap", this.traceDir, id, true),
         onSessionRemoved: (id) => this.markDeleted("tracecap", id),
         onFileChanged: (id, file) => this.handleFileChanged("tracecap", id, file),
-        onReady: () => this.scanExisting("tracecap", this.traceDir),
+        onReady: () => this.scanExisting("tracecap", this.traceDir, true),
       }),
     );
     this.watchers.push(
@@ -112,7 +112,7 @@ export class SessionRegistry extends EventEmitter {
         onSessionAdded: (id) => this.ensureSession("legacy", this.traceRoot, id, true),
         onSessionRemoved: (id) => this.markDeleted("legacy", id),
         onFileChanged: (id, file) => this.handleFileChanged("legacy", id, file),
-        onReady: () => this.scanExisting("legacy", this.traceRoot),
+        onReady: () => this.scanExisting("legacy", this.traceRoot, true),
       }),
     );
   }
@@ -246,17 +246,21 @@ export class SessionRegistry extends EventEmitter {
     return `${sink}:${sessionId}`;
   }
 
-  private scanExisting(sink: Sink, root: string): void {
+  /** Boot drain (announce=false) and the post-`ready` rescan (announce=true). The rescan
+   *  covers appends/creates that landed between the boot drain and chokidar's baseline
+   *  stat: known sessions are polled once, and a cold session is released again so its
+   *  history stays empty until a real read hydrates it from byte 0 (no duplicate seqs). */
+  private scanExisting(sink: Sink, root: string, announce = false): void {
     if (!existsSync(root)) return;
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const state = this.sessions.get(this.key(sink, entry.name));
       if (!state) {
-        this.ensureSession(sink, root, entry.name, false);
-      } else if (sink === "tracecap" && existsSync(path.join(state.dir, "manifest.json"))) {
-        this.handleFileChanged(sink, entry.name, "manifest.json");
+        this.ensureSession(sink, root, entry.name, announce);
       } else {
+        const warm = state.hydrated;
         this.pollSession(state);
+        if (!warm) this.release(state);
       }
     }
   }
