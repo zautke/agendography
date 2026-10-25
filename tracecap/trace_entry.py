@@ -7,8 +7,7 @@ SessionEnd performs the full verbatim sweep. It NEVER blocks the session — the
 whole body is wrapped so that any error (or even a missing sink) results in a
 clean ``exit 0``.
 
-On PreToolUse, always emit ``{"permission":"allow"}`` so Cursor (which rejects
-non-JSON stdout and blocks the tool for safety) and Claude Code both proceed.
+On Codex events, emit a neutral JSON object; preserve Cursor's PreToolUse allow.
 Observation work redirects stdout so libraries cannot leak plain text onto the
 hook response channel.
 
@@ -52,7 +51,13 @@ def main() -> int:
     real_stdout = sys.stdout
     sys.stdout = io.StringIO()  # swallow accidental prints during observation
     event: str | None = None
+    codex_hook = bool(os.environ.get("CODEX_THREAD_ID"))
     try:
+        payload = _read_payload()
+        if payload is None:
+            return 0
+        event = payload.get("hook_event_name")
+        codex_hook = codex_hook or "turn_id" in payload
         try:
             from tracecap import config, schema, writer, tailer, poacher
         except Exception:
@@ -61,10 +66,6 @@ def main() -> int:
         try:
             cfg = config.Config()
             if not cfg.enable:
-                return 0
-
-            payload = _read_payload()
-            if payload is None:
                 return 0
 
             session_id = payload.get("session_id") or "unknown-session"
@@ -98,8 +99,11 @@ def main() -> int:
     finally:
         sys.stdout = real_stdout
         # Cursor blocks PreToolUse when stdout is non-empty non-JSON.
-        # Explicit allow is valid for both Cursor and Claude Code.
-        if event in _PRETOOL:
+        # Codex rejects Cursor's permission field and requires JSON for Stop.
+        if codex_hook and event in _PRETOOL | {"Stop", "SubagentStop"}:
+            real_stdout.write("{}\n")
+            real_stdout.flush()
+        elif event in _PRETOOL:
             real_stdout.write(json.dumps({"permission": "allow"}) + "\n")
             real_stdout.flush()
 
