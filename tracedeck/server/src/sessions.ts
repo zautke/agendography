@@ -104,7 +104,7 @@ export class SessionRegistry extends EventEmitter {
         onSessionAdded: (id) => this.ensureSession("tracecap", this.traceDir, id, true),
         onSessionRemoved: (id) => this.markDeleted("tracecap", id),
         onFileChanged: (id, file) => this.handleFileChanged("tracecap", id, file),
-        onReady: () => this.scanExisting("tracecap", this.traceDir, true),
+        onReady: () => this.rescanAfterReady("tracecap", this.traceDir),
       }),
     );
     this.watchers.push(
@@ -112,7 +112,7 @@ export class SessionRegistry extends EventEmitter {
         onSessionAdded: (id) => this.ensureSession("legacy", this.traceRoot, id, true),
         onSessionRemoved: (id) => this.markDeleted("legacy", id),
         onFileChanged: (id, file) => this.handleFileChanged("legacy", id, file),
-        onReady: () => this.scanExisting("legacy", this.traceRoot, true),
+        onReady: () => this.rescanAfterReady("legacy", this.traceRoot),
       }),
     );
   }
@@ -244,6 +244,15 @@ export class SessionRegistry extends EventEmitter {
 
   private key(sink: Sink, sessionId: string): string {
     return `${sink}:${sessionId}`;
+  }
+
+  /** chokidar `ready` handler: a throw here would be an uncaught exception in the emitter. */
+  private rescanAfterReady(sink: Sink, root: string): void {
+    try {
+      this.scanExisting(sink, root, true);
+    } catch (err) {
+      console.error(`[tracedeck] rescan after ready failed for ${sink} ${root}:`, err);
+    }
   }
 
   /** Boot drain (announce=false) and the post-`ready` rescan (announce=true). The rescan
