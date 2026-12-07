@@ -23,6 +23,7 @@ unless deletion of all retained telemetry is intentional.
 | Grafana LGTM | `http://adagio.local:4350` | `otel-lgtm:3000` | Logs and traces |
 | OTLP/gRPC | `adagio.local:14317` | `otel-gateway:4317` | Authenticated OTLP ingest |
 | OTLP/HTTP | `http://adagio.local:14318` | `otel-gateway:4318` | Authenticated OTLP ingest |
+| OTLP/HTTPS | `https://adagio.local:14319` | `otel-gateway:4319` | Authenticated OTLP ingest over TLS (private CA) |
 
 **Address every surface as `adagio.local`, without exception** — including from
 adagio itself. `adagio.local` is the name; the address it currently resolves to
@@ -41,6 +42,42 @@ The local `.env` file is the single source of truth (SSoT) for
 `OTEL_INGEST_KEY`. Never copy its value into this README or the knowledge base.
 Use the value as an HTTP `Authorization: Bearer <key>` header. The gateway
 rejects missing or incorrect credentials with HTTP 401.
+
+## TLS Ingest (`OTLP_HTTPS_PORT`)
+
+Some producers refuse cleartext: GitHub Copilot CLI silently disables export to
+any `http://` endpoint. The gateway's `otlp/tls` receiver serves OTLP/HTTP over
+TLS with the same bearer auth. Its certificate is issued by a private CA kept
+outside the repo in `OTEL_CERT_DIR` (`ca.pem`, `ca-key.pem`, `server.pem`,
+`server-key.pem`; SAN `OTEL_TLS_HOST`). Only the server pair is mounted into the
+container.
+
+- Issue or renew: `pwsh -File scripts/new-otel-certs.ps1` (reads `.env`; reuses
+  the CA unless `-Force`), then recreate `otel-gateway`.
+- Clients trust `ca.pem`, never `-k`/insecure. Copilot CLI and other OTel SDKs:
+  `OTEL_EXPORTER_OTLP_CERTIFICATE=<path to ca.pem>`; curl: `--cacert ca.pem`.
+- Other hosts keep their copy of `ca.pem` at `~/.agendography/certs/ca.pem`.
+
+## Langfuse Fan-out (opt-in)
+
+The default gateway exports only to LGTM. Fan-out to the trace-capture Langfuse
+stack lives in `otel/collector.langfuse.yaml` (pipeline `traces/langfuse`, with
+`transform/langfuse`) and is enabled only by the `compose.langfuse.yml` overlay,
+which also joins `trace-capture_default`. Use it only while that stack runs;
+otherwise every export fails:
+
+```powershell
+docker compose --env-file .env -f compose.yml -f compose.langfuse.yml up -d
+```
+
+Rerun without the second `-f` to return to the default.
+
+## Prompt Stripping
+
+`transform/strip_opencode_prompts` runs on every traces pipeline and deletes
+`ai.prompt` and `ai.prompt.messages` from spans whose resource `service.name`
+matches `^opencode` (OpenCode forces `service.name=opencode`; its AI-SDK spans
+carry the full prompt with no client-side switch).
 
 ## Codex Producer
 
@@ -155,3 +192,4 @@ Expected result: HTTP 200 with the header and HTTP 401 without it.
 | Date | Change | Trigger |
 |---|---|---|
 | 2026-07-16 | Created agent integration manual for Codex, generic OTLP producers, lifecycle, authentication, and port registration. | TraceDeck persistent-stack deployment and organization-wide onboarding requirement. |
+| 2026-12-06 | Added TLS ingest on 14319 (private CA), opt-in Langfuse overlay, OpenCode prompt stripping. | Copilot CLI refuses http://; 200/200 langfuse export failures per 30 min; OpenCode spans carry full prompts. |
