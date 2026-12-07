@@ -1,0 +1,20 @@
+# Opt-in overlay: fan traces out to the trace-capture Langfuse stack.
+# Use ONLY while that stack (network trace-capture_default, service
+# otel-collector) is up; otherwise every langfuse export fails.
+#   docker compose --env-file .env -f compose.yml -f compose.langfuse.yml up -d
+# Back to default: rerun without the second -f.
+services:
+  otel-gateway:
+    command:
+      - --config=/etc/otelcol-contrib/config.yaml
+      - --config=/etc/otelcol-contrib/langfuse.yaml
+    environment:
+      LANGFUSE_OTLP_ENDPOINT: ${LANGFUSE_OTLP_ENDPOINT}
+    volumes:
+      - ./otel/collector.langfuse.yaml:/etc/otelcol-contrib/langfuse.yaml:ro
+    networks: [default, trace-capture]
+
+networks:
+  trace-capture:
+    name: trace-capture_default
+    external: true
