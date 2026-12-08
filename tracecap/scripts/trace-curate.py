@@ -17,6 +17,7 @@ moving a directory back into the sink restores it. Dry run unless --apply is giv
 import argparse
 import json
 import math
+import os
 import re
 import shutil
 import sys
@@ -141,8 +142,8 @@ def main() -> int:
         return 0
 
     a.archive.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    manifest = a.archive / f"_manifest-{stamp}.json"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    manifest = a.archive / f"_manifest-{stamp}-{os.getpid()}.json"  # one per run, never overwritten
     for r in moving:  # action becomes the outcome: moved | kept-hot | skipped-collision | failed
         src, dst = a.sink / r["session"], a.archive / r["session"]
         if newest_mtime(src) >= time.time() - a.hot_hours * 3600:
@@ -157,8 +158,8 @@ def main() -> int:
             except OSError as e:  # one locked session must not stop the rest
                 r["action"], r["error"] = "failed", str(e)
                 print(f"  move failed {r['session']}: {e}", file=sys.stderr)
-    manifest.write_text(json.dumps({"sink": str(a.sink), "keep": a.keep, "hot_hours": a.hot_hours,
-                                    "sessions": rows}, indent=1))
+    with manifest.open("x", encoding="utf-8") as fh:  # exclusive create: fail rather than overwrite
+        json.dump({"sink": str(a.sink), "keep": a.keep, "hot_hours": a.hot_hours, "sessions": rows}, fh, indent=1)
     n = {k: sum(r["action"] == k for r in moving) for k in ("moved", "kept-hot", "skipped-collision", "failed")}
     print(f"moved {n['moved']}, kept (became hot) {n['kept-hot']}, collisions {n['skipped-collision']}, "
           f"failed {n['failed']}, manifest {manifest}")

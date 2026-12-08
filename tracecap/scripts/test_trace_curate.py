@@ -42,7 +42,12 @@ class CurateTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(sorted(p.name for p in sink.iterdir()), ["hot", "rich"])
             self.assertTrue((archive / "poor" / "events.jsonl").is_file())
-            manifest = json.loads(next(archive.glob("_manifest-*.json")).read_text())
+            again = subprocess.run(run + ["--apply"], capture_output=True, text=True)  # immediate rerun
+            self.assertEqual(again.returncode, 0, again.stderr)
+            manifests = sorted(archive.glob("_manifest-*.json"))
+            self.assertEqual(len(manifests), 2, "each run keeps its own manifest")
+            manifest = max((json.loads(p.read_text()) for p in manifests),
+                           key=lambda m: sum(r["action"] == "moved" for r in m["sessions"]))
             ranks = {r["session"]: r for r in manifest["sessions"]}
             self.assertEqual(ranks["rich"]["rank"], 1)
             self.assertEqual(ranks["poor"]["action"], "moved")
