@@ -76,6 +76,31 @@ class CurateTests(unittest.TestCase):
             self.assertIn("must not overlap", r.stderr)
             self.assertFalse((sink / "cold").exists())
 
+    def test_newest_mtime_tolerates_vanishing_files(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("curate", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp, "s")
+            d.mkdir()
+            (d / "events.jsonl").write_text("x")
+            gone = d / ".offsets.json.tmp"
+            gone.write_text("x")
+            real_stat, real_is_file = Path.stat, Path.is_file
+
+            def stat(self, *a, **k):  # renamed away after is_file() saw it
+                if self == gone:
+                    raise FileNotFoundError(self)
+                return real_stat(self, *a, **k)
+
+            Path.stat = stat
+            Path.is_file = lambda self, *a, **k: True if self == gone else real_is_file(self, *a, **k)
+            try:
+                self.assertGreater(mod.newest_mtime(d), 0)
+            finally:
+                Path.stat, Path.is_file = real_stat, real_is_file
+
     def test_usage_without_required_flags(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)

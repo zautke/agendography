@@ -37,7 +37,11 @@ def measure(session: Path) -> dict:
     tools, events, sources = set(), set(), set()
     m = {"tool_calls": 0, "prompts": 0, "subagents": 0, "assistant": 0, "first": "", "last": ""}
     for f in session.rglob("events.jsonl"):
-        with f.open("r", encoding="utf-8", errors="replace") as fh:
+        try:
+            fh = f.open("r", encoding="utf-8", errors="replace")
+        except FileNotFoundError:  # removed between listing and open
+            continue
+        with fh:
             for line in fh:
                 head = line[:HEAD]
                 ev = FIELD["event"].search(head)
@@ -73,7 +77,18 @@ def score(m: dict) -> float:
 
 
 def newest_mtime(d: Path) -> float:
-    return max((p.stat().st_mtime for p in d.rglob("*") if p.is_file()), default=d.stat().st_mtime)
+    """Newest file mtime under d. Live capture renames temp files mid-scan: skip ones that vanish."""
+    newest = 0.0
+    for p in d.rglob("*"):
+        try:
+            if p.is_file():
+                newest = max(newest, p.stat().st_mtime)
+        except FileNotFoundError:
+            continue
+    try:
+        return newest or d.stat().st_mtime
+    except FileNotFoundError:
+        return newest
 
 
 def main() -> int:
