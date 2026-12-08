@@ -45,7 +45,8 @@ class CurateTests(unittest.TestCase):
             manifest = json.loads(next(archive.glob("_manifest-*.json")).read_text())
             ranks = {r["session"]: r for r in manifest["sessions"]}
             self.assertEqual(ranks["rich"]["rank"], 1)
-            self.assertEqual(ranks["poor"]["action"], "move")
+            self.assertEqual(ranks["poor"]["action"], "moved")
+            self.assertEqual(ranks["hot"]["action"], "keep")
 
     def test_collision_with_archived_session_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -62,6 +63,8 @@ class CurateTests(unittest.TestCase):
             self.assertIn("already in archive", r.stderr)
             self.assertTrue((sink / "s1" / "events.jsonl").is_file(), "sink copy must stay put")
             self.assertFalse((archive / "s1" / "s1").exists(), "must not nest into the archived dir")
+            rows = json.loads(next(archive.glob("_manifest-*.json")).read_text())["sessions"]
+            self.assertEqual(rows[0]["action"], "skipped-collision", "manifest records the outcome")
 
     def test_usage_without_required_flags(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)

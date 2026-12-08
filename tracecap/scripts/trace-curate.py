@@ -117,26 +117,26 @@ def main() -> int:
     a.archive.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     manifest = a.archive / f"_manifest-{stamp}.json"
-    manifest.write_text(json.dumps({"sink": str(a.sink), "keep": a.keep, "hot_hours": a.hot_hours,
-                                    "sessions": rows}, indent=1))
-    moved = failed = woke = 0
-    for r in moving:
+    for r in moving:  # action becomes the outcome: moved | kept-hot | skipped-collision | failed
         src, dst = a.sink / r["session"], a.archive / r["session"]
         if newest_mtime(src) >= time.time() - a.hot_hours * 3600:
-            woke += 1  # resumed while the sink was being ranked: it is live again, keep it
-            continue
-        if dst.exists():  # archived before; a directory-target move would nest it inside
-            failed += 1
+            r["action"] = "kept-hot"  # resumed while the sink was being ranked: live again
+        elif dst.exists():  # archived before; a directory-target move would nest it inside
+            r["action"] = "skipped-collision"
             print(f"  skipped {r['session']}: already in archive, reconcile by hand", file=sys.stderr)
-            continue
-        try:
-            shutil.move(str(src), str(dst))
-            moved += 1
-        except OSError as e:  # one locked session must not stop the rest
-            failed += 1
-            print(f"  move failed {r['session']}: {e}", file=sys.stderr)
-    print(f"moved {moved}, kept (became hot) {woke}, failed {failed}, manifest {manifest}")
-    return 1 if failed else 0
+        else:
+            try:
+                shutil.move(str(src), str(dst))
+                r["action"] = "moved"
+            except OSError as e:  # one locked session must not stop the rest
+                r["action"], r["error"] = "failed", str(e)
+                print(f"  move failed {r['session']}: {e}", file=sys.stderr)
+    manifest.write_text(json.dumps({"sink": str(a.sink), "keep": a.keep, "hot_hours": a.hot_hours,
+                                    "sessions": rows}, indent=1))
+    n = {k: sum(r["action"] == k for r in moving) for k in ("moved", "kept-hot", "skipped-collision", "failed")}
+    print(f"moved {n['moved']}, kept (became hot) {n['kept-hot']}, collisions {n['skipped-collision']}, "
+          f"failed {n['failed']}, manifest {manifest}")
+    return 1 if n["skipped-collision"] or n["failed"] else 0
 
 
 if __name__ == "__main__":
