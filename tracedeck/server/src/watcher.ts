@@ -42,19 +42,30 @@ export function watchSinkRoot(_sink: Sink, root: string, handlers: SinkWatcherHa
     binaryInterval: 2000,
   });
 
-  watcher.on("addDir", (dirPath) => {
+  // A handler reads sink files; one it cannot read (EACCES, EIO over the bind
+  // mount) must cost that event, not the process (INC-2026-12-008).
+  const on = (event: "addDir" | "unlinkDir" | "add" | "change", fn: (p: string) => void): void => {
+    watcher.on(event, (p: string) => {
+      try {
+        fn(p);
+      } catch (err) {
+        console.error(`[tracedeck] watcher ${event} handler failed for ${p}:`, err);
+      }
+    });
+  };
+  on("addDir", (dirPath) => {
     const split = splitRelative(root, dirPath);
     if (split && split[1] === undefined) handlers.onSessionAdded(split[0]);
   });
-  watcher.on("unlinkDir", (dirPath) => {
+  on("unlinkDir", (dirPath) => {
     const split = splitRelative(root, dirPath);
     if (split && split[1] === undefined) handlers.onSessionRemoved(split[0]);
   });
-  watcher.on("add", (filePath) => {
+  on("add", (filePath) => {
     const split = splitRelative(root, filePath);
     if (split && split[1] !== undefined) handlers.onFileChanged(split[0], split[1]);
   });
-  watcher.on("change", (filePath) => {
+  on("change", (filePath) => {
     const split = splitRelative(root, filePath);
     if (split && split[1] !== undefined) handlers.onFileChanged(split[0], split[1]);
   });

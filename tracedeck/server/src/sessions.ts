@@ -3,7 +3,8 @@
 // Read-only downstream: never opens .offsets.json, never writes to any sink
 // file (architecture.md §3 item 5, sse-protocol.md §4).
 import { EventEmitter } from "node:events";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { FSWatcher } from "chokidar";
 import {
@@ -15,7 +16,7 @@ import {
   tracecapToDashEvent,
   type LegacyEnvelope,
 } from "./adapter.js";
-import { FileTailer } from "./tailer.js";
+import { FileTailer, readEdgeLines } from "./tailer.js";
 import type { DashEvent, SessionInfo, Sink } from "./types.js";
 import { watchSinkRoot } from "./watcher.js";
 
@@ -55,6 +56,19 @@ function agentKindOf(raw: unknown): string | null {
   return null;
 }
 
+/** Last-write time of a session: its events.jsonl (appends do not touch the
+ *  directory mtime), else the directory, else 0. Orders the boot index. */
+async function sessionMtime(dir: string): Promise<number> {
+  for (const p of [path.join(dir, "events.jsonl"), dir]) {
+    try {
+      return (await stat(p)).mtimeMs;
+    } catch {
+      // next candidate
+    }
+  }
+  return 0;
+}
+
 /** Bounded ring window per session, mirroring the web client's own
  *  `MAX_EVENTS` cap (web/src/stores/sessionStore.ts) — server-side history was
  *  previously unbounded (perf-findings.md Finding 2: ~450MB RSS holding every
@@ -81,6 +95,13 @@ export const MAX_EVENTS = 6000;
  *  backstop for a client that connects with no `since=` at all. */
 export const MAX_HYDRATED = 12;
 
+/** Boot-scan progress, served by /healthz. */
+export interface ScanStatus {
+  ready: boolean;
+  indexed: number;
+  total: number;
+}
+
 export class SessionRegistry extends EventEmitter {
   private sessions = new Map<string, SessionState>();
   private watchers: FSWatcher[] = [];
@@ -88,6 +109,8 @@ export class SessionRegistry extends EventEmitter {
   private hydrateClock = 0;
   /** Set while replaying a session from disk, to suppress re-emission. */
   private silent = false;
+  private scan: ScanStatus = { ready: false, indexed: 0, total: 0 };
+  private stopped = false;
 
   constructor(
     private readonly traceDir: string,
@@ -96,9 +119,19 @@ export class SessionRegistry extends EventEmitter {
     super();
   }
 
-  start(): void {
-    this.scanExisting("tracecap", this.traceDir);
-    this.scanExisting("legacy", this.traceRoot);
+  scanStatus(): ScanStatus {
+    return { ...this.scan };
+  }
+
+  /** Indexes every session on disk, then starts the watchers. Asynchronous and
+   *  yielding (INC-2026-12-008): the caller listens first, so /healthz answers
+   *  while a large sink is still being indexed and the list fills in. */
+  async start(): Promise<void> {
+    await this.scanExisting("tracecap", this.traceDir);
+    await this.scanExisting("legacy", this.traceRoot);
+    this.scan.ready = true;
+    this.emit("session-list-changed");
+    if (this.stopped) return;
     this.watchers.push(
       watchSinkRoot("tracecap", this.traceDir, {
         onSessionAdded: (id) => this.ensureSession("tracecap", this.traceDir, id, true),
@@ -118,6 +151,7 @@ export class SessionRegistry extends EventEmitter {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     await Promise.all(this.watchers.map((w) => w.close()));
   }
 
@@ -174,16 +208,8 @@ export class SessionRegistry extends EventEmitter {
     state.hydrated = false;
   }
 
-  /** Re-reads a released session from disk into its history window. Tailers are
-   *  rebuilt so the read starts at byte 0 rather than the cursor left by the
-   *  boot drain, and the replay is silent -- these events were already emitted
-   *  when they were first seen, so re-emitting them would duplicate ids on
-   *  every connected SSE stream. */
-  private hydrate(state: SessionState): void {
-    if (state.hydrated) {
-      state.hydratedAt = ++this.hydrateClock;
-      return;
-    }
+  /** Fresh tailers at byte 0 of the session's files. */
+  private attachTailers(state: SessionState): void {
     if (state.sink === "legacy") {
       state.legacyTailers = {
         events: new FileTailer(path.join(state.dir, "events.jsonl")),
@@ -196,11 +222,29 @@ export class SessionRegistry extends EventEmitter {
       };
     }
     state.streamLineNo = 0;
+  }
+
+  /** Re-reads a released (or boot-indexed, never-read) session from disk into
+   *  its history window. Tailers are rebuilt so the read starts at byte 0, and
+   *  the replay is silent -- these events were already emitted
+   *  when they were first seen, so re-emitting them would duplicate ids on
+   *  every connected SSE stream. */
+  private hydrate(state: SessionState): void {
+    if (state.hydrated) {
+      state.hydratedAt = ++this.hydrateClock;
+      return;
+    }
+    this.attachTailers(state);
     state.hydrated = true;
     state.hydratedAt = ++this.hydrateClock;
     this.silent = true;
     try {
       this.pollSession(state);
+    } catch (err) {
+      // Unreadable file: stay cold, so the next read retries from byte 0
+      // instead of serving a partial window as if it were complete.
+      this.release(state);
+      throw err;
     } finally {
       this.silent = false;
     }
@@ -246,42 +290,50 @@ export class SessionRegistry extends EventEmitter {
     return `${sink}:${sessionId}`;
   }
 
-  /** chokidar `ready` handler: a throw here would be an uncaught exception in the emitter. */
+  /** chokidar `ready` handler: a rejection here would be unhandled. */
   private rescanAfterReady(sink: Sink, root: string): void {
-    try {
-      this.scanExisting(sink, root, true);
-    } catch (err) {
+    this.scanExisting(sink, root, true).catch((err: unknown) => {
       console.error(`[tracedeck] rescan after ready failed for ${sink} ${root}:`, err);
-    }
+    });
   }
 
-  /** Boot drain (announce=false) and the post-`ready` rescan (announce=true). The rescan
-   *  covers appends/creates that landed between the boot drain and chokidar's baseline
-   *  stat: known sessions are polled once, and a cold session is released again so its
-   *  history stays empty until a real read hydrates it from byte 0 (no duplicate seqs). */
-  private scanExisting(sink: Sink, root: string, announce = false): void {
+  /** Boot index (announce=false) and the post-`ready` rescan (announce=true). The rescan
+   *  covers appends/creates that landed between the boot index and chokidar's baseline
+   *  stat: warm sessions are polled once, and a cold session is re-indexed so its
+   *  history stays empty until a real read hydrates it from byte 0 (no duplicate seqs).
+   *  Newest sessions first, one session per event-loop turn (INC-2026-12-008). */
+  private async scanExisting(sink: Sink, root: string, announce = false): Promise<void> {
     if (!existsSync(root)) return;
-    for (const entry of readdirSync(root, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const state = this.sessions.get(this.key(sink, entry.name));
-      if (!state) {
-        this.ensureSession(sink, root, entry.name, announce);
-      } else {
-        const warm = state.hydrated;
-        this.pollSession(state);
-        if (!warm) this.release(state);
+    const names = (await readdir(root, { withFileTypes: true }))
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name);
+    if (!announce) this.scan.total += names.length;
+    const mtimes = new Map(
+      await Promise.all(names.map(async (n) => [n, await sessionMtime(path.join(root, n))] as const)),
+    );
+    names.sort((a, b) => (mtimes.get(b) ?? 0) - (mtimes.get(a) ?? 0));
+    for (const name of names) {
+      try {
+        const state = this.sessions.get(this.key(sink, name));
+        if (!state) this.ensureSession(sink, root, name, announce);
+        else if (state.hydrated) this.pollSession(state);
+        else this.indexMetadata(state);
+      } catch (err) {
+        // One unreadable session (ENOMEM/EIO over the bind mount) must not end the scan.
+        console.error(`[tracedeck] scan failed for ${sink} ${name}:`, err);
       }
+      if (!announce && ++this.scan.indexed % 250 === 0) this.emit("session-list-changed");
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
   }
 
   private ensureSession(sink: Sink, root: string, sessionId: string, announce: boolean): void {
     const k = this.key(sink, sessionId);
     if (this.sessions.has(k)) return;
-    const dir = path.join(root, sessionId);
     const state: SessionState = {
       sink,
       sessionId,
-      dir,
+      dir: path.join(root, sessionId),
       status: "live",
       lastSeq: 0,
       cwd: null,
@@ -291,32 +343,78 @@ export class SessionRegistry extends EventEmitter {
       history: [],
       seqIndex: new Map(),
       streamLineNo: 0,
-      hydrated: true,
+      hydrated: announce,
       hydratedAt: ++this.hydrateClock,
     };
-    if (sink === "legacy") {
-      state.legacyTailers = {
-        events: new FileTailer(path.join(dir, "events.jsonl")),
-        control: new FileTailer(path.join(dir, "control.jsonl")),
-      };
-    } else {
-      state.tracecapTailers = {
-        events: new FileTailer(path.join(dir, "events.jsonl")),
-        stream: new FileTailer(path.join(dir, "eventstream.jsonl")),
-      };
-    }
     this.sessions.set(k, state);
-    // Catch-up: drain whatever already exists on disk before going live —
-    // chokidar's ignoreInitial:true means pre-existing files produce no
-    // watcher events, so the first poll must happen here explicitly.
-    this.pollSession(state);
     // A session discovered by the boot scan is cold by definition: nothing is
-    // watching it yet. Keep its metadata, drop its history -- this is what
-    // keeps boot memory at one session's window rather than every session's.
-    // Sessions that arrive live (announce=true) stay hydrated, since a writer
-    // is active and their events are being streamed to clients right now.
-    if (!announce) this.release(state);
-    if (announce) this.emit("session-list-changed");
+    // watching it yet. Index its list metadata from bounded head/tail windows
+    // and hold no history or tailers; a real read hydrates it from byte 0.
+    // Draining every file here held boot to total sink volume -- 17.45 GB,
+    // >20 min, ENOMEM (INC-2026-12-008; the 2026-09-18 OOM before it).
+    if (!announce) {
+      this.indexMetadata(state);
+      return;
+    }
+    // Live arrival: a writer is active, so drain what exists (chokidar's
+    // ignoreInitial:true means pre-existing bytes raise no watcher event),
+    // stream it to clients now, and stay hydrated.
+    this.attachTailers(state);
+    this.pollSession(state);
+    this.emit("session-list-changed");
+  }
+
+  /** Session-list metadata (lastSeq, lastTs, startedAt, cwd, agentKind) from the
+   *  first and last bytes of each file -- startedAt/cwd/agentKind from the head,
+   *  lastSeq/lastTs from the tail, since every sink file is append-only and
+   *  seq-ordered. Reads O(window) per file, never the whole file. */
+  private indexMetadata(state: SessionState): void {
+    const file = (name: string) => path.join(state.dir, name);
+    const sources: [string, (text: string) => DashEvent | null, boolean][] =
+      state.sink === "legacy"
+        ? (["events", "control"] as const).map((kind) => [
+            file(`${kind}.jsonl`),
+            (text: string) => {
+              const env = parseLegacyLine(text, kind);
+              return env ? legacyToDashEvent(env) : null;
+            },
+            false,
+          ])
+        : [
+            [
+              file("events.jsonl"),
+              (text) => {
+                const rec = parseTracecapLine(text);
+                return rec ? tracecapToDashEvent(rec) : null;
+              },
+              false,
+            ],
+            [
+              file("eventstream.jsonl"),
+              (text) =>
+                tracecapStreamToDashEvent(text, state.sessionId, 0, file("eventstream.jsonl"), new Date().toISOString()),
+              true,
+            ],
+          ];
+    for (const [filePath, toDash, isStream] of sources) {
+      for (const text of readEdgeLines(filePath, "head")) {
+        const e = toDash(text);
+        if (!e) continue;
+        if (state.startedAt === null) state.startedAt = e.ts;
+        if (state.cwd === null && e.cwd) state.cwd = e.cwd;
+        if (state.agentKind === null) state.agentKind = agentKindOf(e.raw);
+      }
+      for (const text of readEdgeLines(filePath, "tail")) {
+        const e = toDash(text);
+        if (!e) continue;
+        if (isStream) {
+          state.lastTs = e.ts;
+        } else if (e.seq >= state.lastSeq) {
+          state.lastSeq = e.seq;
+          state.lastTs = e.ts;
+        }
+      }
+    }
   }
 
   private markDeleted(sink: Sink, sessionId: string): void {

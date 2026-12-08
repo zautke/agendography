@@ -30,8 +30,13 @@ export interface TailResult {
  * One poll reads at most `chunkBytes`, so peak memory is one chunk's lines
  * however large the backlog; callers loop while `more` is true.
  */
-/** Bytes read per syscall. Keeps every decode far below V8's ~512 MB string cap. */
-const DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024;
+/** Bytes read per syscall. Each read crosses the Docker Desktop host/VM file
+ *  share, and an 8 MB read failed with ENOMEM under host memory pressure
+ *  (INC-2026-12-008); 1 MB keeps the per-read allocation small. */
+const DEFAULT_CHUNK_BYTES = 1024 * 1024;
+/** Longest line buffered whole. Real sink lines peak near 0.4 MB; a longer
+ *  unterminated run is dropped rather than held in memory without bound. */
+export const MAX_LINE_BYTES = 32 * 1024 * 1024;
 const NEWLINE = 0x0a;
 
 export class FileTailer {
@@ -40,10 +45,13 @@ export class FileTailer {
    *  split across reads is decoded whole once its line is complete. */
   private pending: Buffer = Buffer.alloc(0);
   private lastIno: number | bigint | null = null;
+  /** True while skipping the rest of a line that exceeded maxLineBytes. */
+  private discarding = false;
 
   constructor(
     private readonly filePath: string,
     private readonly chunkBytes = DEFAULT_CHUNK_BYTES,
+    private readonly maxLineBytes = MAX_LINE_BYTES,
   ) {}
 
   poll(): TailResult {
@@ -63,6 +71,7 @@ export class FileTailer {
       rewritten = true;
       this.offset = 0;
       this.pending = Buffer.alloc(0);
+      this.discarding = false;
     }
     this.lastIno = ino;
 
@@ -83,9 +92,17 @@ export class FileTailer {
     let data = Buffer.concat([this.pending, chunk.subarray(0, n)]);
     let nl: number;
     while ((nl = data.indexOf(NEWLINE)) !== -1) {
-      if (nl > 0) lines.push({ text: data.toString("utf8", 0, nl), byteOffset: lineStart });
+      if (this.discarding) this.discarding = false; // end of an oversized line
+      else if (nl > 0) lines.push({ text: data.toString("utf8", 0, nl), byteOffset: lineStart });
       lineStart += nl + 1;
       data = data.subarray(nl + 1);
+    }
+    if (this.discarding || data.length > this.maxLineBytes) {
+      if (!this.discarding) {
+        console.warn(`[tracedeck] tailer: dropping a line over ${this.maxLineBytes} bytes at byte ${lineStart} of ${this.filePath}`);
+      }
+      this.discarding = true;
+      data = data.subarray(data.length);
     }
     this.pending = Buffer.from(data);
     this.offset += n;
@@ -99,5 +116,39 @@ export class FileTailer {
   /** Current read cursor, for diagnostics/tests only — never persisted. */
   get cursor(): number {
     return this.offset;
+  }
+}
+
+/** Complete lines from the first ("head") or last ("tail") bytes of a file,
+ *  without reading the rest. The window starts at `bytes` and widens x4, up to
+ *  `maxBytes`, until it holds a complete line. Lines cut by a window edge, and
+ *  an unterminated final line, are dropped. Missing file: []. */
+export function readEdgeLines(
+  filePath: string,
+  edge: "head" | "tail",
+  bytes = 64 * 1024,
+  maxBytes = MAX_LINE_BYTES,
+): string[] {
+  let size: number;
+  try {
+    size = statSync(filePath).size;
+  } catch {
+    return [];
+  }
+  if (size === 0) return [];
+  const fd = openSync(filePath, "r");
+  try {
+    for (let want = Math.min(bytes, size); ; want = Math.min(want * 4, size, maxBytes)) {
+      const start = edge === "head" ? 0 : size - want;
+      const buf = Buffer.alloc(want);
+      const n = readSync(fd, buf, 0, want, start);
+      const parts = buf.toString("utf8", 0, n).split("\n");
+      if (edge === "tail" && start > 0) parts.shift();
+      parts.pop();
+      const lines = parts.filter((p) => p.length > 0);
+      if (lines.length > 0 || want >= size || want >= maxBytes) return lines;
+    }
+  } finally {
+    closeSync(fd);
   }
 }
