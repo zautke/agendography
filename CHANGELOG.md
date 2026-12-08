@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.0] - 2026-12-08
+### Added
+- `docs/continuity/`: the canonical six-file continuity set (PLANS, TASKS, CURRENT_TASK_STATE, SESSION_LOG, REMEMBER, INSTRUCTIONAL_INSIGHTS) carrying project state, invariants, open work and lessons for any agent picking up the repo.
+
 ## [0.5.0] - 2026-12-08
 ### Fixed
 - tracedeck-app serves within ~1 s of start whatever the sink volume (INC-2026-12-008): the HTTP server listens before the boot scan; the scan runs async, newest sessions first, one session per event-loop turn, and indexes list metadata from bounded head/tail windows instead of draining every file; `/healthz` reports `ready`/`indexed`/`total`. Tailer reads 1 MB per call and drops lines over 32 MB instead of buffering them. An unreadable sink file (EACCES) in a watcher handler is logged instead of crashing the process.
