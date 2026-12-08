@@ -1,4 +1,4 @@
-# agendography
+# agentography
 
 Capture, store and visualize everything a coding-agent session does.
 

@@ -56,7 +56,7 @@ container.
   the CA unless `-Force`), then recreate `otel-gateway`.
 - Clients trust `ca.pem`, never `-k`/insecure. Copilot CLI and other OTel SDKs:
   `OTEL_EXPORTER_OTLP_CERTIFICATE=<path to ca.pem>`; curl: `--cacert ca.pem`.
-- Other hosts keep their copy of `ca.pem` at `~/.agendography/certs/ca.pem`.
+- Other hosts keep their copy of `ca.pem` at `~/.agentography/certs/ca.pem`.
 
 ## Langfuse Fan-out (opt-in)
 

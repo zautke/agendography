@@ -46,7 +46,7 @@ if ((Test-Path $caPath) -and -not $Force) {
     $ca = [X509Certificate2]::CreateFromPemFile($caPath, $caKeyPath)
 } else {
     $caKey = [RSA]::Create(3072)
-    $req = [CertificateRequest]::new('CN=agendography OTel gateway CA', $caKey, [HashAlgorithmName]::SHA256, [RSASignaturePadding]::Pkcs1)
+    $req = [CertificateRequest]::new('CN=agentography OTel gateway CA', $caKey, [HashAlgorithmName]::SHA256, [RSASignaturePadding]::Pkcs1)
     $req.CertificateExtensions.Add([X509BasicConstraintsExtension]::new($true, $false, 0, $true))
     $req.CertificateExtensions.Add([X509KeyUsageExtension]::new([X509KeyUsageFlags]'KeyCertSign, CrlSign', $true))
     $req.CertificateExtensions.Add([X509SubjectKeyIdentifierExtension]::new($req.PublicKey, $false))
