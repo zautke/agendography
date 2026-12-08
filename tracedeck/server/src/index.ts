@@ -10,10 +10,11 @@ import { SessionRegistry } from "./sessions.js";
 import { registerSseRoute } from "./sse.js";
 
 const registry = new SessionRegistry(env.TRACE_DIR, env.TRACE_ROOT);
-registry.start();
 
 const app = new Hono();
-app.get("/healthz", (c) => c.json({ ok: true }));
+// Liveness answers as soon as the port is open; ready/indexed/total report the
+// background boot index of the sinks (INC-2026-12-008).
+app.get("/healthz", (c) => c.json({ ok: true, ...registry.scanStatus() }));
 registerSseRoute(app, registry);
 registerRestRoutes(app, registry);
 if (env.WEB_ROOT) {
@@ -25,6 +26,13 @@ if (env.WEB_ROOT) {
 // posture, sse-protocol.md §6).
 const server = serve({ fetch: app.fetch, port: env.TRACEDECK_SERVER_PORT, hostname: env.TRACEDECK_SERVER_HOST }, (info) => {
   console.log(`tracedeck server listening on http://${env.TRACEDECK_SERVER_HOST}:${info.port}`);
+  // Index the sinks only once listening: the scan is proportional to session
+  // count and must never hold the port closed.
+  const t0 = Date.now();
+  registry.start().then(
+    () => console.log(`[tracedeck] boot scan complete: ${registry.scanStatus().indexed} sessions in ${Date.now() - t0} ms`),
+    (err: unknown) => console.error("[tracedeck] boot scan failed:", err),
+  );
 });
 
 function shutdown(): void {

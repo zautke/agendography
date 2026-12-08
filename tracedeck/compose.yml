@@ -15,15 +15,19 @@ services:
       TRACE_DIR: /traces/current
       TRACE_ROOT: /traces/legacy
       WEB_ROOT: /app/web/dist
-      # The registry drains every session on disk into memory at boot
-      # (sessions.ts scanExisting -> ensureSession -> pollSession), so heap
-      # scales with total sink volume, not with what a client is viewing.
-      # Node's ~2 GB default cap was reached at ~1800 sessions on 2026-09-18
-      # and the server entered a crash loop (12 restarts, "Reached heap limit").
-      # ponytail: raising the cap buys headroom proportional to sink growth --
-      # the durable fix is sink retention plus lazy per-session hydration.
+      # History in memory is bounded (MAX_EVENTS x MAX_HYDRATED); the boot scan
+      # indexes head/tail windows only (INC-2026-12-008). The cap is headroom
+      # left from the 2026-09-18 heap crash loop, when boot drained every file.
       NODE_OPTIONS: --max-old-space-size=8192
     mem_limit: 10g
+    # Liveness: /healthz answers once the port is open, before the boot scan
+    # finishes, so "unhealthy" in `docker ps` means the app is not serving.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:'+process.env.TRACEDECK_SERVER_PORT+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     ports:
       - "0.0.0.0:${TRACEDECK_WEB_PORT}:14550"
     volumes:

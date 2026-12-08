@@ -4,10 +4,13 @@
 // the backlog read seeing the live-mutated history, once by the separate
 // live-buffer flush) under the same SSE `id:`.
 import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { registerSseRoute } from "../src/sse.js";
-import type { SessionRegistry } from "../src/sessions.js";
+import { SessionRegistry as RealSessionRegistry, type SessionRegistry } from "../src/sessions.js";
 import type { DashEvent, SessionInfo, Sink } from "../src/types.js";
 
 function makeDashEvent(sink: Sink, sessionId: string, seq: number): DashEvent {
@@ -154,5 +157,32 @@ describe("SSE catch-up (C1 regression — correctness-findings.md Finding 1)", (
     // B's backlog and B's live event (injected by FakeRegistry mid-replay) are both filtered.
     expect(ids.filter((id) => id.startsWith("tracecap:B:"))).toEqual([]);
     expect(ids.filter((id) => id.startsWith("tracecap:A:"))).toEqual(["tracecap:A:1", "tracecap:A:2", "tracecap:A:9"]);
+  });
+});
+
+// Codex P2 on PR #4 (INC-2026-12-008 follow-up): the boot scan now runs after
+// listen, so a client can connect before its session is indexed. The backlog
+// loop reads listSessions() once at connect time and the web client never
+// reconnects, so that session stayed blank until a reload.
+describe("SSE during the background boot scan", () => {
+  it("replays a session's backlog to a client that connected before the scan indexed it", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "tracedeck-sse-boot-"));
+    const dir = path.join(root, "tracecap", "S");
+    mkdirSync(dir, { recursive: true });
+    const line = (seq: number): string =>
+      JSON.stringify({ v: 1, ts: new Date(Date.UTC(2026, 11, 8, 0, 0, seq)).toISOString(), seq, session_id: "S", event: "PreToolUse", source: "hook", raw: {} });
+    writeFileSync(path.join(dir, "events.jsonl"), [1, 2, 3].map(line).join("\n") + "\n");
+    const registry = new RealSessionRegistry(path.join(root, "tracecap"), path.join(root, "legacy-absent"));
+    try {
+      const app = new Hono();
+      registerSseRoute(app, registry);
+      const res = await app.request("/api/stream?session=tracecap:S");
+      setTimeout(() => void registry.start(), 50);
+      const ids = await collectSseIds(res, 500);
+      expect(ids).toEqual(["tracecap:S:1", "tracecap:S:2", "tracecap:S:3"]);
+    } finally {
+      await registry.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
