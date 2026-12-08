@@ -101,6 +101,21 @@ class CurateTests(unittest.TestCase):
             finally:
                 Path.stat, Path.is_file = real_stat, real_is_file
 
+    def test_fields_after_long_cwd_are_scored(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("curate", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cwd = "/x" * 400  # 800 chars before tool_name, as build_hook_envelope orders them
+        ev = (f'{{"v":1,"ts":"2026-12-01T00:00:00+00:00","seq":1,"event":"PostToolUse","cwd":"{cwd}",'
+              f'"tool_name":"Bash","transcript_path":"{cwd}","source":"hook","raw":{{"tool_name":"Decoy"}}}}\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp, "s")
+            d.mkdir()
+            (d / "events.jsonl").write_text(ev)
+            m = mod.measure(d)
+            self.assertEqual((m["tools"], m["tool_calls"]), (1, 1))
+
     def test_usage_without_required_flags(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)

@@ -25,7 +25,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 FIELD = {k: re.compile(rf'"{k}":"([^"]*)"') for k in ("ts", "event", "tool_name", "source")}
-HEAD = 600  # the fields above sit at the start of every v1 event line
+ENVELOPE_MAX = 65536  # bound when a line has no "raw" payload key
+
+
+def envelope(line: str) -> str:
+    """The v1 envelope: every field before the (large) "raw" payload, however long cwd/paths are."""
+    end = line.find('"raw":')
+    return line[: end if end != -1 else ENVELOPE_MAX]
 
 
 def Usage() -> str:
@@ -43,7 +49,7 @@ def measure(session: Path) -> dict:
             continue
         with fh:
             for line in fh:
-                head = line[:HEAD]
+                head = envelope(line)
                 ev = FIELD["event"].search(head)
                 if not ev:
                     continue
