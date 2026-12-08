@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = []
+# dependencies = ["opentelemetry-sdk"]
 # ///
 """Payload -> span mapping check for agy_otel_hook.py. Run: uv run --script tracecap/agy/test_agy_otel_hook.py"""
 import importlib.util
@@ -21,6 +21,14 @@ ROWS = [
     {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen-high",
      "input_tokens": 3142, "cache_read_tokens": 16078, "output_tokens": 930, "content": "ok"},
 ]
+
+
+class Headers(unittest.TestCase):
+    def test_standard_percent_encoded_and_org_literal_forms(self):
+        want = {"authorization": "Bearer tok"}
+        self.assertEqual(hook.otlp_headers("Authorization=Bearer%20tok"), want)  # OTEL_EXPORTER_OTLP_HEADERS
+        self.assertEqual(hook.otlp_headers("Authorization=Bearer tok"), want)  # AGENT_OTEL_HEADERS
+        self.assertEqual(hook.otlp_headers("a=1, Authorization=Bearer%20tok"), {"a": "1", **want})
 
 
 class SpanMapping(unittest.TestCase):

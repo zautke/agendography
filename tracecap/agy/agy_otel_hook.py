@@ -158,6 +158,14 @@ def otel_env(machine_env: str | None) -> dict:
     return me.resolve()
 
 
+def otlp_headers(raw: str) -> dict:
+    """OTLP header string -> dict via the SDK's own parser: percent-decodes values
+    (``Bearer%20tok``), trims names, and (liberal) accepts the org's literal-space form."""
+    from opentelemetry.util.re import parse_env_headers
+
+    return dict(parse_env_headers(raw, liberal=True))
+
+
 def export(event: str, payload: dict, machine_env: str | None) -> None:
     env = otel_env(machine_env)
     # Org names first; the standard OTLP vars keep the hook usable outside dot-agents.
@@ -165,7 +173,7 @@ def export(event: str, payload: dict, machine_env: str | None) -> None:
     if not endpoint:
         raise SystemExit("agy_otel_hook: AGENT_OTEL_ENDPOINT / OTEL_EXPORTER_OTLP_ENDPOINT unset (env or --machine-env)")
     raw_headers = env.get("AGENT_OTEL_HEADERS") or env.get("OTEL_EXPORTER_OTLP_HEADERS", "")
-    headers = dict(h.split("=", 1) for h in raw_headers.split(",") if "=" in h)
+    headers = otlp_headers(raw_headers)
 
     from opentelemetry import trace
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter

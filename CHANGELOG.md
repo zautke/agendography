@@ -3,7 +3,9 @@
 ## [0.4.0] - 2026-12-07
 ### Added
 - `tracecap/agy/agy_otel_hook.py`: a uv PEP 723 hook that turns Antigravity CLI (agy) PostToolUse, PostInvocation and Stop events into OTLP spans (`service.name=agy`) with token usage from the conversation transcript. It always exits 0 and exports from a detached process. It reads `AGENT_OTEL_*` (optionally through `--machine-env`) or the standard `OTEL_EXPORTER_OTLP_ENDPOINT`/`_HEADERS`.
-- `tracecap/agy/test_agy_otel_hook.py`: payload-to-span mapping check.
+- `tracecap/agy/test_agy_otel_hook.py`: payload-to-span mapping and header-parsing checks.
+### Fixed
+- OTLP headers go through the SDK's `parse_env_headers(liberal=True)`, so a percent-encoded `Authorization=Bearer%20…` is decoded instead of sent literally (which got 401).
 ## [0.3.0] - 2026-12-07
 ### Added
 - `tracecap/RUNBOOK.md`, `tracecap/docs/trace-capture.md` and `tracecap/scripts/` (`trace-sync-adagio.sh`, `trace-prune-local.sh`, `test_trace_sync_adagio.py`) moved here from dot-agents; hooks resolve them through `AGENTOGRAPHY_HOME`.
