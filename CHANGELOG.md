@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.7.0] - 2026-12-08
+### Added
+- `tracecap/scripts/trace-curate.py` (uv script): ranks a sink's sessions by signal (distinct tools, tool calls, prompts, subagents, distinct events, assistant turns, active minutes, both capture planes; log-scaled), keeps the top `--keep` (default 50) plus sessions written within `--hot-hours`, moves the rest to `--archive` and writes a `_manifest-<ts>.json` there. Dry run unless `--apply`. Safe on a live sink: freshness rechecked before each move, files vanishing mid-scan tolerated, fields read from the whole event envelope, overlapping sink/archive refused (exit 2), archive collisions skipped and reported, and every run writes its own manifest (exclusive create) recording each outcome (`moved`, `kept-hot`, `skipped-collision`, `failed`). `test_trace_curate.py`: 6 tests.
+
 ## [0.6.0] - 2026-12-08
 ### Added
 - `docs/continuity/`: the canonical six-file continuity set (PLANS, TASKS, CURRENT_TASK_STATE, SESSION_LOG, REMEMBER, INSTRUCTIONAL_INSIGHTS) carrying project state, invariants, open work and lessons for any agent picking up the repo.
