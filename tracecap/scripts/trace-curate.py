@@ -119,14 +119,23 @@ def main() -> int:
     manifest = a.archive / f"_manifest-{stamp}.json"
     manifest.write_text(json.dumps({"sink": str(a.sink), "keep": a.keep, "hot_hours": a.hot_hours,
                                     "sessions": rows}, indent=1))
-    failed = 0
+    moved = failed = woke = 0
     for r in moving:
+        src, dst = a.sink / r["session"], a.archive / r["session"]
+        if newest_mtime(src) >= time.time() - a.hot_hours * 3600:
+            woke += 1  # resumed while the sink was being ranked: it is live again, keep it
+            continue
+        if dst.exists():  # archived before; a directory-target move would nest it inside
+            failed += 1
+            print(f"  skipped {r['session']}: already in archive, reconcile by hand", file=sys.stderr)
+            continue
         try:
-            shutil.move(str(a.sink / r["session"]), str(a.archive / r["session"]))
+            shutil.move(str(src), str(dst))
+            moved += 1
         except OSError as e:  # one locked session must not stop the rest
             failed += 1
             print(f"  move failed {r['session']}: {e}", file=sys.stderr)
-    print(f"moved {len(moving) - failed}, failed {failed}, manifest {manifest}")
+    print(f"moved {moved}, kept (became hot) {woke}, failed {failed}, manifest {manifest}")
     return 1 if failed else 0
 
 

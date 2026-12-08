@@ -47,6 +47,22 @@ class CurateTests(unittest.TestCase):
             self.assertEqual(ranks["rich"]["rank"], 1)
             self.assertEqual(ranks["poor"]["action"], "move")
 
+    def test_collision_with_archived_session_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sink, archive = Path(tmp, "sink"), Path(tmp, "cold")
+            for root, body in ((sink, line("SessionStart")), (archive, line("Stop"))):
+                (root / "s1").mkdir(parents=True)
+                (root / "s1" / "events.jsonl").write_text(body)
+            old = time.time() - 48 * 3600
+            for p in (sink / "s1", sink / "s1" / "events.jsonl"):
+                os.utime(p, (old, old))
+            r = subprocess.run([sys.executable, str(SCRIPT), "-s", str(sink), "-a", str(archive),
+                                "-k", "0", "-q", "--apply"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("already in archive", r.stderr)
+            self.assertTrue((sink / "s1" / "events.jsonl").is_file(), "sink copy must stay put")
+            self.assertFalse((archive / "s1" / "s1").exists(), "must not nest into the archived dir")
+
     def test_usage_without_required_flags(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
