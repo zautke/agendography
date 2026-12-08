@@ -66,6 +66,16 @@ class CurateTests(unittest.TestCase):
             rows = json.loads(next(archive.glob("_manifest-*.json")).read_text())["sessions"]
             self.assertEqual(rows[0]["action"], "skipped-collision", "manifest records the outcome")
 
+    def test_overlapping_sink_and_archive_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sink = Path(tmp, "sink")
+            (sink / "s1").mkdir(parents=True)
+            r = subprocess.run([sys.executable, str(SCRIPT), "-s", str(sink), "-a", str(sink / "cold"),
+                                "--apply"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("must not overlap", r.stderr)
+            self.assertFalse((sink / "cold").exists())
+
     def test_usage_without_required_flags(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)

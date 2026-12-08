@@ -92,6 +92,11 @@ def main() -> int:
     if not a.sink.is_dir():
         print(f"sink not found: {a.sink}", file=sys.stderr)
         return 2
+    sink, archive = a.sink.resolve(), a.archive.resolve()
+    if sink == archive or archive.is_relative_to(sink) or sink.is_relative_to(archive):
+        print("sink and archive must not overlap (an archive inside the sink is ranked as a session)",
+              file=sys.stderr)
+        return 2
 
     hot_cut = time.time() - a.hot_hours * 3600
     rows = []
