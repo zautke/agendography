@@ -17,6 +17,22 @@ describe("FileTailer", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  // INC-2026-12-008: an unterminated line used to grow `pending` without bound
+  // (Buffer.concat per chunk), so one oversized line held its whole length in
+  // memory. A line past maxLineBytes is dropped and the read resumes at the
+  // next newline.
+  it("drops a line longer than maxLineBytes instead of buffering it without bound", () => {
+    writeFileSync(filePath, `{"a":1}\n${"x".repeat(100_000)}\n{"a":2}\n`);
+    const tailer = new FileTailer(filePath, 1024, 4096);
+    const texts: string[] = [];
+    for (let i = 0; i < 1000; i++) {
+      const r = tailer.poll();
+      texts.push(...r.lines.map((l) => l.text));
+      if (!r.more) break;
+    }
+    expect(texts).toEqual(['{"a":1}', '{"a":2}']);
+  });
+
   it("returns nothing for a file that does not exist yet", () => {
     const tailer = new FileTailer(filePath);
     const result = tailer.poll();

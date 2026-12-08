@@ -4,11 +4,12 @@
 // (fix-wave-plan.md: cold-connect backlog must be bounded to the same window,
 // not fullHistory) — since fullHistory() just returns state.history, bounding
 // the underlying array bounds cold-connect replay for free.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_EVENTS, MAX_HYDRATED, SessionRegistry } from "../src/sessions.js";
+import { FileTailer } from "../src/tailer.js";
 
 const SESSION_ID = "bounded-history-session";
 
@@ -32,7 +33,7 @@ describe("SessionRegistry — bounded per-session history (P1b/P1a regression)",
   let traceDir: string;
   let registry: SessionRegistry;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     root = mkdtempSync(path.join(tmpdir(), "tracedeck-sessions-"));
     traceDir = path.join(root, "tracecap");
     const sessionDir = path.join(traceDir, SESSION_ID);
@@ -46,7 +47,7 @@ describe("SessionRegistry — bounded per-session history (P1b/P1a regression)",
     // legacy root deliberately absent — scanExisting("legacy", root) returns
     // early via existsSync, no legacy fixture needed for this test.
     registry = new SessionRegistry(traceDir, path.join(root, "legacy-does-not-exist"));
-    registry.start();
+    await registry.start();
   });
 
   afterEach(async () => {
@@ -109,7 +110,7 @@ describe("SessionRegistry — lazy hydration (2026-09-18 OOM regression)", () =>
     });
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
     root = mkdtempSync(path.join(tmpdir(), "tracedeck-hydrate-"));
     traceDir = path.join(root, "tracecap");
     for (const id of SESSIONS) {
@@ -120,7 +121,7 @@ describe("SessionRegistry — lazy hydration (2026-09-18 OOM regression)", () =>
       writeFileSync(path.join(dir, "events.jsonl"), lines, "utf8");
     }
     registry = new SessionRegistry(traceDir, path.join(root, "legacy-does-not-exist"));
-    registry.start();
+    await registry.start();
   });
 
   afterEach(async () => {
@@ -183,5 +184,104 @@ describe("SessionRegistry — lazy hydration (2026-09-18 OOM regression)", () =>
     const first = registry.fullHistory("tracecap", id).map((e) => e.seq);
     const second = registry.fullHistory("tracecap", id).map((e) => e.seq);
     expect(second).toEqual(first);
+  });
+});
+
+// INC-2026-12-008: the boot scan drained every session file through the tailer
+// synchronously before the HTTP server listened -- 17.45 GB over a Docker
+// Desktop bind mount took >20 min (or died with ENOMEM in readSync) and the
+// app never opened its port. Boot now indexes each cold session from bounded
+// head/tail windows, newest first, yielding to the event loop between sessions.
+describe("SessionRegistry — bounded async boot scan (INC-2026-12-008)", () => {
+  const BIG = "big-session";
+  const FILLER = 1500;
+  const PAD = "p".repeat(4096);
+  let root: string;
+  let traceDir: string;
+  let registry: SessionRegistry;
+
+  function line(sessionId: string, seq: number, extra: Record<string, unknown> = {}): string {
+    return JSON.stringify({
+      v: 1,
+      ts: new Date(Date.UTC(2026, 11, 8, 0, 0, 0, seq)).toISOString(),
+      seq,
+      session_id: sessionId,
+      event: "PreToolUse",
+      cwd: seq === 1 ? "C:\\work" : null,
+      permission_mode: "default",
+      tool_name: "Read",
+      source: "hook",
+      raw: { transcript_path: "/home/u/.claude/projects/x.jsonl", seq, ...extra },
+    });
+  }
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), "tracedeck-boot-"));
+    traceDir = path.join(root, "tracecap");
+    const bigDir = path.join(traceDir, BIG);
+    mkdirSync(bigDir, { recursive: true });
+    const lines = [line(BIG, 1)];
+    for (let s = 2; s <= FILLER; s++) lines.push(line(BIG, s, { pad: PAD }));
+    // Last line larger than any sane tail window: the index must widen to find it.
+    lines.push(line(BIG, FILLER + 1, { pad: "q".repeat(2 * 1024 * 1024) }));
+    writeFileSync(path.join(bigDir, "events.jsonl"), lines.join("\n") + "\n", "utf8");
+
+    for (const [id, year] of [["a-old-session", 2020], ["z-new-session", 2025]] as const) {
+      const dir = path.join(traceDir, id);
+      mkdirSync(dir, { recursive: true });
+      const f = path.join(dir, "events.jsonl");
+      writeFileSync(f, [1, 2, 3].map((s) => line(id, s)).join("\n") + "\n", "utf8");
+      const t = new Date(Date.UTC(year, 0, 1));
+      utimesSync(f, t, t);
+      utimesSync(dir, t, t);
+    }
+    registry = new SessionRegistry(traceDir, path.join(root, "legacy-does-not-exist"));
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await registry.stop();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("returns control to the event loop during the scan and reports readiness", async () => {
+    let yielded = false;
+    const started = registry.start();
+    setImmediate(() => {
+      yielded = true;
+    });
+    expect(registry.scanStatus().ready).toBe(false);
+    await started;
+    expect(yielded).toBe(true);
+    expect(registry.scanStatus()).toEqual({ ready: true, indexed: 3, total: 3 });
+  });
+
+  it("indexes cold sessions without draining their files through the tailer", async () => {
+    const poll = vi.spyOn(FileTailer.prototype, "poll");
+    await registry.start();
+    expect(poll).not.toHaveBeenCalled();
+    const info = registry.listSessions().find((s) => s.sessionId === BIG);
+    expect(info).toMatchObject({
+      lastSeq: FILLER + 1,
+      cwd: "C:\\work",
+      startedAt: new Date(Date.UTC(2026, 11, 8, 0, 0, 0, 1)).toISOString(),
+      lastTs: new Date(Date.UTC(2026, 11, 8, 0, 0, 0, FILLER + 1)).toISOString(),
+      agentKind: "claude",
+      status: "live",
+    });
+    expect(registry.hydratedSessionCount()).toBe(0);
+  });
+
+  it("still hydrates a boot-indexed session in full on demand", async () => {
+    await registry.start();
+    const seqs = registry.fullHistory("tracecap", BIG).map((e) => e.seq);
+    expect(seqs.length).toBe(FILLER + 1);
+    expect(seqs[seqs.length - 1]).toBe(FILLER + 1);
+  });
+
+  it("indexes the newest sessions first", async () => {
+    await registry.start();
+    const order = registry.listSessions().map((s) => s.sessionId);
+    expect(order).toEqual([BIG, "z-new-session", "a-old-session"]);
   });
 });
