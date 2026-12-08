@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""trace-curate keeps the richest sessions and hot ones, moves the rest, writes a manifest."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+SCRIPT = Path(__file__).with_name("trace-curate.py")
+
+
+def line(event, tool=None, source="hook", ts="2026-12-01T00:00:00+00:00"):
+    t = f'"{tool}"' if tool else "null"
+    return f'{{"v":1,"ts":"{ts}","seq":1,"event":"{event}","tool_name":{t},"source":"{source}"}}\n'
+
+
+class CurateTests(unittest.TestCase):
+    def test_keep_rich_and_hot_move_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sink, archive = Path(tmp, "sink"), Path(tmp, "cold")
+            rich = [line("UserPromptSubmit"), line("SubagentStart"), line("assistant", source="tail")]
+            rich += [line("PostToolUse", t) for t in ("Bash", "Read", "Edit", "Grep")]
+            rich.append(line("Stop", ts="2026-12-01T01:00:00+00:00"))
+            for name, lines in {"rich": rich, "poor": [line("SessionStart")], "hot": [line("SessionStart")]}.items():
+                (sink / name).mkdir(parents=True)
+                (sink / name / "events.jsonl").write_text("".join(lines))
+            old = time.time() - 48 * 3600
+            for name in ("rich", "poor"):
+                for p in (sink / name, sink / name / "events.jsonl"):
+                    os.utime(p, (old, old))
+
+            run = [sys.executable, str(SCRIPT), "-s", str(sink), "-a", str(archive), "-k", "1", "-q"]
+            dry = subprocess.run(run, capture_output=True, text=True)
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertFalse(archive.exists(), "dry run must not touch the archive")
+
+            done = subprocess.run(run + ["--apply"], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(sorted(p.name for p in sink.iterdir()), ["hot", "rich"])
+            self.assertTrue((archive / "poor" / "events.jsonl").is_file())
+            manifest = json.loads(next(archive.glob("_manifest-*.json")).read_text())
+            ranks = {r["session"]: r for r in manifest["sessions"]}
+            self.assertEqual(ranks["rich"]["rank"], 1)
+            self.assertEqual(ranks["poor"]["action"], "move")
+
+    def test_usage_without_required_flags(self):
+        r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("Usage:", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
