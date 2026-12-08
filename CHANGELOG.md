@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-08
 ### Fixed
 - tracedeck-app serves within ~1 s of start whatever the sink volume (INC-2026-12-008): the HTTP server listens before the boot scan; the scan runs async, newest sessions first, one session per event-loop turn, and indexes list metadata from bounded head/tail windows instead of draining every file; `/healthz` reports `ready`/`indexed`/`total`. Tailer reads 1 MB per call and drops lines over 32 MB instead of buffering them. An unreadable sink file (EACCES) in a watcher handler is logged instead of crashing the process.
 ### Added
