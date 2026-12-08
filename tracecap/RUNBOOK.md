@@ -1,8 +1,8 @@
 # tracecap Runbook — Verbatim Trace Capture for Claude Code
 
-> **Moved 2026-12-06** from `zautke/dot-agents` (`RUNBOOK.md`) into agendography. Paths below are
-> agendography-relative. Hooks are wired by dot-agents through the env-contract var
-> `AGENDOGRAPHY_HOME` (`settings/global/env-contract.toml`, per-host value in
+> **Moved 2026-12-06** from `zautke/dot-agents` (`RUNBOOK.md`) into agentography. Paths below are
+> agentography-relative. Hooks are wired by dot-agents through the env-contract var
+> `AGENTOGRAPHY_HOME` (`settings/global/env-contract.toml`, per-host value in
 > `~/.agents/local/.env`); sections describing the `~/.claude/hooks` symlink and
 > `bootstrap-symlinks.sh` describe the pre-extraction deployment.
 
@@ -48,7 +48,7 @@ tracecap is a pure-observer, hook-driven trace capturer for Claude Code. It ship
    ```bash
    ls -d ~/.agents/scripts/bootstrap-symlinks.sh \
          ~/.agents/settings/global/claude-settings.json \
-         $AGENDOGRAPHY_HOME/tracecap/trace_entry.py
+         $AGENTOGRAPHY_HOME/tracecap/trace_entry.py
    ```
    If `~/.agents` lives elsewhere, export `AGENTS_HOME=/path/to/dot-agents` before running the bootstrap.
 
@@ -75,7 +75,7 @@ For the Claude Code plane, the bootstrap creates exactly these symlinks (all via
 | `~/.claude/agents` | `platform/claude/agents` | sub-agents |
 | `~/.claude/settings.json` | `settings/global/claude-settings.json` | **the tracecap hooks block** |
 
-The last two are what make tracecap live: `~/.claude/hooks` puts the entrypoint at the exact path the hook command invokes (`python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py`), and `~/.claude/settings.json` registers it on all nine events.
+The last two are what make tracecap live: `~/.claude/hooks` puts the entrypoint at the exact path the hook command invokes (`python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py`), and `~/.claude/settings.json` registers it on all nine events.
 
 > The bootstrap also links Codex, Gemini CLI, OpenCode, and Cursor. Those are unrelated to tracecap and are safe to ignore here; the script deliberately skips populated Cursor dirs and secret-bearing files.
 
@@ -90,7 +90,7 @@ The last two are what make tracecap live: `~/.claude/hooks` puts the entrypoint 
 
    Note by design **`SessionStart` has no `matcher`** (it is not a tool-scoped event); every other event uses `matcher: "*"`.
 
-2. **Confirm the events actually fire** with `claude --debug`. Start a session, submit a prompt, run a tool, then end the session, and watch the debug log for each hook executing `python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py`:
+2. **Confirm the events actually fire** with `claude --debug`. Start a session, submit a prompt, run a tool, then end the session, and watch the debug log for each hook executing `python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py`:
    ```bash
    claude --debug 2>&1 | grep -iE 'hook|SessionStart|UserPromptSubmit|PreToolUse|PostToolUse|Notification|Stop|SubagentStop|PreCompact|SessionEnd'
    ```
@@ -112,31 +112,31 @@ In the remote (CCR / web) environment, the launcher reads **`~/.claude/launcher-
 ```json
 "hooks": {
   "SessionStart": [
-    { "hooks": [ { "type": "command", "command": "python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 10 } ] }
+    { "hooks": [ { "type": "command", "command": "python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 10 } ] }
   ],
   "UserPromptSubmit": [
-    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 10 } ] }
+    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 10 } ] }
   ],
   "PreToolUse": [
-    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 10 } ] }
+    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 10 } ] }
   ],
   "PostToolUse": [
-    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 15 } ] }
+    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 15 } ] }
   ],
   "Notification": [
-    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 10 } ] }
+    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 10 } ] }
   ],
   "Stop": [
-    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 15 } ] }
+    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 15 } ] }
   ],
   "SubagentStop": [
-    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 15 } ] }
+    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 15 } ] }
   ],
   "PreCompact": [
-    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 15 } ] }
+    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 15 } ] }
   ],
   "SessionEnd": [
-    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENDOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 30 } ] }
+    { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 $AGENTOGRAPHY_HOME/tracecap/trace_entry.py", "timeout": 30 } ] }
   ]
 }
 ```

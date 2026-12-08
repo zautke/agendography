@@ -1,8 +1,8 @@
 # Full Verbatim Trace Capture
 
-> **Moved 2026-12-06** from `zautke/dot-agents` (`docs/trace-capture.md`) into agendography. Paths below are
-> agendography-relative. Hooks are wired by dot-agents through the env-contract var
-> `AGENDOGRAPHY_HOME` (`settings/global/env-contract.toml`, per-host value in
+> **Moved 2026-12-06** from `zautke/dot-agents` (`docs/trace-capture.md`) into agentography. Paths below are
+> agentography-relative. Hooks are wired by dot-agents through the env-contract var
+> `AGENTOGRAPHY_HOME` (`settings/global/env-contract.toml`, per-host value in
 > `~/.agents/local/.env`); sections describing the `~/.claude/hooks` symlink and
 > `bootstrap-symlinks.sh` describe the pre-extraction deployment.
 

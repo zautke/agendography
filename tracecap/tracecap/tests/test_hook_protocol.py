@@ -2,7 +2,7 @@
 """Exercise the real trace_entry.py process: protocol responses must preserve capture.
 
 The trace_entry.py half of trace-capture's test/test_hook_protocol.py, moved here with the
-entrypoint (zautke/dot-agents -> zautke/agendography, 2026-12-06).
+entrypoint (zautke/dot-agents -> zautke/agentography, 2026-12-06).
 """
 
 import json
