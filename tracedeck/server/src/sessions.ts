@@ -354,6 +354,9 @@ export class SessionRegistry extends EventEmitter {
     // >20 min, ENOMEM (INC-2026-12-008; the 2026-09-18 OOM before it).
     if (!announce) {
       this.indexMetadata(state);
+      // Clients connected before the scan reached this session replay its
+      // backlog now (sse.ts); the boot scan runs after listen.
+      this.emit("session-indexed", { sink, sessionId });
       return;
     }
     // Live arrival: a writer is active, so drain what exists (chokidar's

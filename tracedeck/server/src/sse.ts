@@ -91,20 +91,34 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
       };
       registry.on("event", onLiveEvent);
 
-      await stream.writeSSE({ event: "session-list", data: sessionListPayload(registry) });
-
-      for (const info of registry.listSessions()) {
-        if (!inScope(info.sink, info.sessionId)) continue;
-        const cursor = since.byKey.get(`${info.sink}:${info.sessionId}`) ?? since.bySessionId.get(info.sessionId);
+      const replayed = new Set<string>();
+      const replay = async (sink: Sink, sessionId: string): Promise<void> => {
+        const key = `${sink}:${sessionId}`;
+        if (!inScope(sink, sessionId) || replayed.has(key)) return;
+        replayed.add(key);
+        const cursor = since.byKey.get(key) ?? since.bySessionId.get(sessionId);
         const backlog =
-          cursor !== undefined
-            ? registry.historySince(info.sink, info.sessionId, cursor)
-            : registry.fullHistory(info.sink, info.sessionId);
+          cursor !== undefined ? registry.historySince(sink, sessionId, cursor) : registry.fullHistory(sink, sessionId);
         for (const e of backlog) {
           if (stream.aborted) break;
           await writeDashEvent(e);
         }
-      }
+      };
+
+      // The boot scan runs after listen (INC-2026-12-008), so a session may be
+      // indexed after this client connected. Replay it when it is, in order,
+      // on the same dedup path; registered before the connect-time loop so a
+      // session indexed mid-loop is never missed.
+      let replays = Promise.resolve();
+      const onSessionIndexed = (s: { sink: Sink; sessionId: string }): void => {
+        replays = replays.then(() => replay(s.sink, s.sessionId)).catch(() => undefined);
+      };
+      registry.on("session-indexed", onSessionIndexed);
+
+      await stream.writeSSE({ event: "session-list", data: sessionListPayload(registry) });
+
+      for (const info of registry.listSessions()) await replay(info.sink, info.sessionId);
+      await replays;
 
       buffering = false;
       for (const e of liveBuffer) {
@@ -139,6 +153,7 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
 
       clearInterval(heartbeat);
       registry.off("event", onLiveEvent);
+      registry.off("session-indexed", onSessionIndexed);
       registry.off("session-list-changed", onSessionListChanged);
       registry.off("manifest", onManifest);
     });
