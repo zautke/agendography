@@ -1,0 +1,26 @@
+# Line endings (org protocol: protocols/fundamental/protocol-line-endings-gitattributes).
+# The repo stores LF. Each checkout uses the machine's native endings (CRLF on
+# Windows, LF on macOS/Linux) and commits convert back to LF. Later lines win.
+* text=auto
+
+# Run by bash/sh: LF in every checkout (a CRLF shebang or `set -e` line breaks).
+**/bin/**       text eol=lf
+**/bin/**/*.*   text=auto !eol
+*.sh            text eol=lf
+*.bash          text eol=lf
+
+# Binary assets: never convert, never diff as text.
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.ico    binary
+*.pdf    binary
+*.woff   binary
+*.woff2  binary
+*.ttf    binary
+*.otf    binary
+*.zip    binary
+*.gz     binary
+*.sqlite binary
+*.db     binary

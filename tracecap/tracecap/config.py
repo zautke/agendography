@@ -45,7 +45,6 @@ class Config:
         self.poach_snapshots = _bool(env, "TRACE_POACH_SNAPSHOTS", True)
         self.snapshot_max_bytes = _int(env, "TRACE_SNAPSHOT_MAX_BYTES", 5 * 1024 * 1024)
         self.hashchain = _bool(env, "TRACE_HASHCHAIN", False)
-        self.otel = _bool(env, "TRACE_OTEL", False)
 
         self.claude_home = _user_home(env)
         trace_dir = env.get("TRACE_DIR") or str(self.claude_home / "traces")

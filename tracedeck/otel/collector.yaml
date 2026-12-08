@@ -13,56 +13,51 @@ receivers:
         endpoint: 0.0.0.0:4318
         auth:
           authenticator: bearertokenauth
+  # TLS OTLP/HTTP for clients that refuse cleartext (GitHub Copilot CLI drops
+  # any http:// endpoint). Cert/key are mounted from OTEL_CERT_DIR (compose.yml);
+  # host port is OTLP_HTTPS_PORT. Clients trust ca.pem from the same dir.
+  otlp/tls:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4319
+        tls:
+          cert_file: /etc/otelcol-contrib/certs/server.pem
+          key_file: /etc/otelcol-contrib/certs/server-key.pem
+        auth:
+          authenticator: bearertokenauth
 
 processors:
   batch: {}
-  # Langfuse-only enrichment (applied ONLY on the langfuse traces pipeline —
-  # the lgtm copy keeps original span names, which the Grafana dashboards
-  # query by). Claude Code spans already carry session.id / user.* /
-  # gen_ai.request.model; Langfuse just needs the token counts under
-  # gen_ai.usage.* to classify generations and infer cost, plus friendlier
-  # grouping names.
-  transform/langfuse:
+  # OpenCode's AI-SDK spans (ai.streamText, ...) carry the full prompt with no
+  # client-side off switch. OpenCode forces resource service.name=opencode.
+  # Must run on EVERY traces pipeline (incl. the langfuse overlay).
+  transform/strip_opencode_prompts:
     error_mode: ignore
     trace_statements:
       - context: span
         statements:
-          - set(attributes["gen_ai.usage.input_tokens"], attributes["input_tokens"]) where attributes["input_tokens"] != nil
-          - set(attributes["gen_ai.usage.output_tokens"], attributes["output_tokens"]) where attributes["output_tokens"] != nil
-          - set(attributes["gen_ai.usage.cache_read_input_tokens"], attributes["cache_read_tokens"]) where attributes["cache_read_tokens"] != nil
-          - set(attributes["gen_ai.usage.cache_creation_input_tokens"], attributes["cache_creation_tokens"]) where attributes["cache_creation_tokens"] != nil
-          - set(attributes["langfuse.session.id"], attributes["session.id"]) where attributes["session.id"] != nil
-          - set(attributes["langfuse.user.id"], attributes["user.email"]) where attributes["user.email"] != nil
-          - set(attributes["langfuse.observation.input"], attributes["user_prompt"]) where attributes["user_prompt"] != nil
-          - set(name, Concat(["tool:", attributes["tool_name"]], "")) where name == "claude_code.tool" and attributes["tool_name"] != nil
+          - delete_key(attributes, "ai.prompt") where IsMatch(resource.attributes["service.name"], "^opencode")
+          - delete_key(attributes, "ai.prompt.messages") where IsMatch(resource.attributes["service.name"], "^opencode")
 
 exporters:
   debug:
     verbosity: normal
   otlp_http/lgtm:
     endpoint: http://otel-lgtm:4318
-  # Fan out traces to the Langfuse collector (trace-capture stack). Addressed
-  # by compose service name — containers cannot resolve adagio.local (Docker
-  # DNS does not forward mDNS); the gateway is attached to trace-capture_default.
-  otlp_http/langfuse:
-    endpoint: http://otel-collector:14318
 
+# Langfuse fan-out is opt-in: otel/collector.langfuse.yaml via compose.langfuse.yml.
 service:
   extensions: [bearertokenauth]
   pipelines:
     logs:
-      receivers: [otlp]
+      receivers: [otlp, otlp/tls]
       processors: [batch]
       exporters: [otlp_http/lgtm]
     metrics:
-      receivers: [otlp]
+      receivers: [otlp, otlp/tls]
       processors: [batch]
       exporters: [otlp_http/lgtm]
     traces:
-      receivers: [otlp]
-      processors: [batch]
+      receivers: [otlp, otlp/tls]
+      processors: [transform/strip_opencode_prompts, batch]
       exporters: [otlp_http/lgtm, debug]
-    traces/langfuse:
-      receivers: [otlp]
-      processors: [transform/langfuse, batch]
-      exporters: [otlp_http/langfuse]
