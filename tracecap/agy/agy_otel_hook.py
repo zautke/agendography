@@ -160,10 +160,12 @@ def otel_env(machine_env: str | None) -> dict:
 
 def export(event: str, payload: dict, machine_env: str | None) -> None:
     env = otel_env(machine_env)
-    endpoint = env.get("AGENT_OTEL_ENDPOINT")
+    # Org names first; the standard OTLP vars keep the hook usable outside dot-agents.
+    endpoint = env.get("AGENT_OTEL_ENDPOINT") or env.get("OTEL_EXPORTER_OTLP_ENDPOINT")
     if not endpoint:
-        raise SystemExit("agy_otel_hook: AGENT_OTEL_ENDPOINT unset (env or --machine-env)")
-    headers = dict(h.split("=", 1) for h in env.get("AGENT_OTEL_HEADERS", "").split(",") if "=" in h)
+        raise SystemExit("agy_otel_hook: AGENT_OTEL_ENDPOINT / OTEL_EXPORTER_OTLP_ENDPOINT unset (env or --machine-env)")
+    raw_headers = env.get("AGENT_OTEL_HEADERS") or env.get("OTEL_EXPORTER_OTLP_HEADERS", "")
+    headers = dict(h.split("=", 1) for h in raw_headers.split(",") if "=" in h)
 
     from opentelemetry import trace
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
