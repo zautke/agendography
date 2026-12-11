@@ -33,5 +33,5 @@ service:
   pipelines:
     traces/langfuse:
       receivers: [otlp, otlp/tls]
-      processors: [transform/strip_opencode_prompts, transform/langfuse, batch]
+      processors: [transform/langfuse, batch]
       exporters: [otlp_http/langfuse]

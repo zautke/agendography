@@ -47,7 +47,8 @@ class SpanMapping(unittest.TestCase):
         self.assertNotIn("gen_ai.usage.cache_write.input_tokens", attrs)  # not reported -> absent
         self.assertNotIn("gen_ai.usage.reasoning.output_tokens", attrs)
         self.assertEqual(attrs["gen_ai.response.model"], "gemini-4-hydrogen-high")
-        self.assertNotIn("secret", json.dumps(attrs))  # prompt content never exported
+        self.assertIn("secret", attrs["gen_ai.input.messages"])  # content exported in full
+        self.assertEqual(json.loads(attrs["agy.transcript.row"])["content"], "ok")  # model output
         self.assertEqual(err, "")
 
     def test_no_matching_step_means_no_usage(self):
@@ -63,7 +64,9 @@ class SpanMapping(unittest.TestCase):
         self.assertEqual((attrs["gen_ai.tool.name"], attrs["gen_ai.tool.call.id"], attrs["agy.step.index"]),
                          ("run_command", "toolu_01", 5))
         self.assertEqual(err, "exit status 1")
-        self.assertNotIn("CommandLine", json.dumps(attrs))
+        self.assertEqual(json.loads(attrs["gen_ai.tool.call.arguments"]), {"CommandLine": "x"})  # args exported
+        long = "e" * 1000
+        self.assertEqual(hook.span_fields("PostToolUse", {**p, "error": long}, {})[2], long)  # error never truncated
 
     def test_stop_and_trace_id(self):
         p = {"conversationId": "child", "rootConversationId": CONV, "terminationReason": "NO_TOOL_CALL", "fullyIdle": True}

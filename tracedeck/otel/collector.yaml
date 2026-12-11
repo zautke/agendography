@@ -28,16 +28,6 @@ receivers:
 
 processors:
   batch: {}
-  # OpenCode's AI-SDK spans (ai.streamText, ...) carry the full prompt with no
-  # client-side off switch. OpenCode forces resource service.name=opencode.
-  # Must run on EVERY traces pipeline (incl. the langfuse overlay).
-  transform/strip_opencode_prompts:
-    error_mode: ignore
-    trace_statements:
-      - context: span
-        statements:
-          - delete_key(attributes, "ai.prompt") where IsMatch(resource.attributes["service.name"], "^opencode")
-          - delete_key(attributes, "ai.prompt.messages") where IsMatch(resource.attributes["service.name"], "^opencode")
 
 exporters:
   debug:
@@ -59,5 +49,5 @@ service:
       exporters: [otlp_http/lgtm]
     traces:
       receivers: [otlp, otlp/tls]
-      processors: [transform/strip_opencode_prompts, batch]
+      processors: [batch]
       exporters: [otlp_http/lgtm, debug]
