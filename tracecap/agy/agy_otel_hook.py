@@ -13,7 +13,8 @@ passive events (PostToolUse, PostInvocation, Stop) into one span each, service.n
 one conversation share a trace id derived from rootConversationId (else conversationId).
 PostInvocation spans carry gen_ai.usage.* read from the transcript row of that invocation's model
 step; a field agy did not report stays absent (never 0) and cache read/write stay separate.
-Prompts, tool arguments and results are never exported.
+Content is exported in full (owner decision 2026-12-11): lastUserInput, tool arguments and the
+transcript row of the step (model output / tool result), as JSON strings.
 
 agy waits on every hook, so the hook prints {} and exits 0 at once; the export runs in a detached
 child with a bounded timeout. Never register it for PreToolUse: that event requires a decision.
@@ -79,7 +80,12 @@ def _count(v) -> int | None:
 
 def invocation_usage(payload: dict) -> dict:
     """The transcript row of this invocation's model step (step_index == initialNumSteps), else {}."""
-    step, path = _count(payload.get("initialNumSteps")), payload.get("transcriptPath")
+    return step_row(payload, _count(payload.get("initialNumSteps")), need="output_tokens")
+
+
+def step_row(payload: dict, step: int | None, need: str | None = None) -> dict:
+    """The last transcript row with step_index == step (and the `need` key, if given), else {}."""
+    path = payload.get("transcriptPath")
     if step is None or not isinstance(path, str):
         return {}
     try:
@@ -94,7 +100,7 @@ def invocation_usage(payload: dict) -> dict:
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and row.get("step_index") == step and "output_tokens" in row:
+        if isinstance(row, dict) and row.get("step_index") == step and (need is None or need in row):
             return row
     return {}
 
@@ -121,8 +127,15 @@ def span_fields(event: str, payload: dict, row: dict) -> tuple[str, dict, str]:
                       ("fullyIdle", "agy.fully_idle")):
         if payload.get(key) not in (None, ""):
             attrs[attr] = payload[key]
+    if payload.get("lastUserInput") not in (None, ""):
+        attrs["gen_ai.input.messages"] = json.dumps(
+            [{"role": "user", "parts": [{"type": "text", "content": payload["lastUserInput"]}]}], ensure_ascii=False, default=str)
     if event == "PostToolUse":
         name = f"execute_tool {tool.get('name') or 'unknown'}"
+        if "args" in tool:
+            attrs["gen_ai.tool.call.arguments"] = json.dumps(tool["args"], ensure_ascii=False, default=str)
+        if row:  # the transcript row of this tool step: carries the tool result (field names are agy's own)
+            attrs["agy.transcript.row"] = json.dumps(row, ensure_ascii=False, default=str)
         attrs["gen_ai.operation.name"] = "execute_tool"
         for key, attr in (("name", "gen_ai.tool.name"), ("id", "gen_ai.tool.call.id")):
             if tool.get(key):
@@ -132,6 +145,8 @@ def span_fields(event: str, payload: dict, row: dict) -> tuple[str, dict, str]:
         attrs["gen_ai.operation.name"] = "chat"
         if row.get("model"):
             attrs["gen_ai.response.model"] = row["model"]
+        if row:  # the model step: its content is the model output
+            attrs["agy.transcript.row"] = json.dumps(row, ensure_ascii=False, default=str)
         for field, attr in USAGE_ATTRS.items():
             if (n := _count(row.get(field))) is not None:
                 attrs[attr] = n
@@ -144,10 +159,18 @@ def span_fields(event: str, payload: dict, row: dict) -> tuple[str, dict, str]:
     else:
         name = "invoke_agent agy"
         attrs["gen_ai.operation.name"] = "invoke_agent"
-    error = str(payload.get("error") or "")[:200]
+    error = str(payload.get("error") or "")
     if error:
         attrs["error.type"] = error
     return name, attrs, error
+
+
+def hook_row(event: str, payload: dict) -> dict:
+    if event == "PostInvocation":
+        return invocation_usage(payload)
+    if event == "PostToolUse":
+        return step_row(payload, _count(payload.get("stepIdx")))
+    return {}
 
 
 def otel_env(machine_env: str | None) -> dict:
@@ -181,7 +204,7 @@ def export(event: str, payload: dict, machine_env: str | None) -> None:
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
-    name, attrs, error = span_fields(event, payload, invocation_usage(payload) if event == "PostInvocation" else {})
+    name, attrs, error = span_fields(event, payload, hook_row(event, payload))
     provider = TracerProvider(resource=Resource.create({"service.name": "agy", "host.name": platform.node()}))
     provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(
         endpoint=endpoint.rstrip("/") + "/v1/traces", headers=headers, timeout=EXPORT_TIMEOUT_S)))

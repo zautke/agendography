@@ -18,7 +18,7 @@ agy has no native OTLP export ([antigravity-cli#366](https://github.com/google-a
   - `cache_read` and `cache_write` stay separate.
   - agy's `input_tokens` excludes cache reads, so `gen_ai.usage.input_tokens` is input plus cache_read plus cache_write, as semconv requires. agy's own figure is kept as `agy.usage.input_tokens`.
   - Thinking tokens appear only when the transcript row has them, which agy 1.5.25 rows do not.
-- **No content.** Prompts, tool arguments and tool results are never exported.
+- **Content is exported in full** (owner decision 2026-12-11): `lastUserInput` (`gen_ai.input.messages`), tool arguments (`gen_ai.tool.call.arguments`) and the transcript row of the step (`agy.transcript.row`: model output, tool result). The hook payload itself carries no tool result; the transcript row is the source (field names are agy's own, unverified for tool steps).
 - **Never blocks agy.** The hook prints `{}`, exits 0 and hands the payload to a detached child, which exports with a 5 s timeout. Never register it for `PreToolUse`, because that event requires a permission `decision`.
 - **Config.** `-m/--machine-env <dot-agents>/scripts/lib/machine_env.py` resolves `AGENT_OTEL_ENDPOINT` and `AGENT_OTEL_HEADERS` from the env contract, because hook processes do not inherit the shell env. There is no endpoint default; when it is unset, nothing is sent.
 

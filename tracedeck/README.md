@@ -72,12 +72,12 @@ docker compose --env-file .env -f compose.yml -f compose.langfuse.yml up -d
 
 Rerun without the second `-f` to return to the default.
 
-## Prompt Stripping
+## Content capture
 
-`transform/strip_opencode_prompts` runs on every traces pipeline and deletes
-`ai.prompt` and `ai.prompt.messages` from spans whose resource `service.name`
-matches `^opencode` (OpenCode forces `service.name=opencode`; its AI-SDK spans
-carry the full prompt with no client-side switch).
+No processor deletes, truncates or redacts content (owner decision 2026-12-11).
+`transform/strip_opencode_prompts` is removed, so OpenCode's `ai.prompt` and
+`ai.prompt.messages` span attributes now reach Tempo and Langfuse. The producers'
+own content gates are set in dot-agents (`docs/agent-hooks-reference.md`, "OTel content gates").
 
 ## Codex Producer
 
