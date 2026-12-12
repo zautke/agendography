@@ -2,7 +2,7 @@
 // in process memory, NEVER opens `.offsets.json`, NEVER writes to any sink file.
 // See docs/blackboard/tracedeck/phase-2/architecture.md §3 item 5 (offset-ownership,
 // binding) and sse-protocol.md §4.
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 
 export interface TailLine {
   /** Complete line text (no trailing \n), UTF-8 decoded. */
@@ -52,7 +52,11 @@ export class FileTailer {
     private readonly filePath: string,
     private readonly chunkBytes = DEFAULT_CHUNK_BYTES,
     private readonly maxLineBytes = MAX_LINE_BYTES,
-  ) {}
+    /** Byte to start reading from: the end of a window already read by readTailLines. */
+    startOffset = 0,
+  ) {
+    this.offset = startOffset;
+  }
 
   poll(): TailResult {
     let size: number;
@@ -116,6 +120,85 @@ export class FileTailer {
   /** Current read cursor, for diagnostics/tests only — never persisted. */
   get cursor(): number {
     return this.offset;
+  }
+}
+
+export interface TailWindow {
+  /** Up to maxLines complete, non-empty lines, in file order. */
+  lines: string[];
+  /** Byte just past the last complete line: where a FileTailer resumes. An
+   *  unterminated final line is left for that tailer. */
+  end: number;
+}
+
+/** The last `maxLines` complete lines of a file, read backward from EOF one
+ *  `chunkBytes` chunk per event-loop turn, so the cost is the window, not the
+ *  file (a cold open of a 3.55 GB session drained the whole file and held the
+ *  event loop for 140 s; tolerance sweep 2026-12-11). Missing file: no lines,
+ *  end 0. A line longer than MAX_LINE_BYTES is dropped, as FileTailer does. */
+export async function readTailLines(
+  filePath: string,
+  maxLines: number,
+  chunkBytes = DEFAULT_CHUNK_BYTES,
+  maxLineBytes = MAX_LINE_BYTES,
+): Promise<TailWindow> {
+  // Synchronous reads, one chunk per event-loop turn. Async fs calls queue on
+  // libuv's 4-thread pool, which chokidar's stat polling keeps saturated on a
+  // real sink (22,784 polled entries over the Docker Desktop bind mount): an
+  // async tail read of a 125 MB session delivered nothing in 15 s there.
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch {
+    return { lines: [], end: 0 };
+  }
+  try {
+    const out: Buffer[] = []; // complete lines, newest first
+    let pos = fstatSync(fd).size;
+    let end = -1; // byte after the last "\n" in the file
+    // Bytes from `pos` to the start of the newest line not yet emitted. Unless
+    // `seek` is set it ends with that line's "\n" terminator.
+    let carry: Buffer = Buffer.alloc(0);
+    // True until a "\n" bounds the right edge: at EOF (an unterminated final
+    // line is skipped) and after dropping an oversized line.
+    let seek = true;
+    let reads = 0;
+    while (pos > 0 && out.length < maxLines) {
+      const len = Math.min(chunkBytes, pos);
+      pos -= len;
+      if (reads++ > 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      const buf = Buffer.alloc(len);
+      const bytesRead = readSync(fd, buf, 0, len, pos);
+      let data = Buffer.concat([buf.subarray(0, bytesRead), carry]);
+      if (seek) {
+        const last = data.lastIndexOf(NEWLINE);
+        if (last < 0) {
+          carry = data.length > maxLineBytes ? Buffer.alloc(0) : data;
+          continue;
+        }
+        if (end < 0) end = pos + last + 1;
+        data = data.subarray(0, last + 1);
+        seek = false;
+      }
+      // data ends with a "\n"; every line with a "\n" before it is complete.
+      let stop = data.length - 1;
+      while (stop > 0 && out.length < maxLines) {
+        const nl = data.lastIndexOf(NEWLINE, stop - 1);
+        if (nl < 0) break;
+        if (stop - nl > 1) out.push(Buffer.from(data.subarray(nl + 1, stop)));
+        stop = nl;
+      }
+      carry = Buffer.from(data.subarray(0, stop + 1));
+      if (carry.length > maxLineBytes) {
+        carry = Buffer.alloc(0); // oversized line: drop it, find the "\n" that precedes it
+        seek = true;
+      }
+    }
+    // Start of file: the bytes before the earliest "\n" are the first line.
+    if (pos === 0 && !seek && out.length < maxLines && carry.length > 1) out.push(carry.subarray(0, carry.length - 1));
+    return { lines: out.reverse().map((b) => b.toString("utf8")), end: Math.max(end, 0) };
+  } finally {
+    closeSync(fd);
   }
 }
 

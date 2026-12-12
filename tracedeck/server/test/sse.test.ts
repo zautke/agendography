@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { registerSseRoute } from "../src/sse.js";
+import { MAX_CLIENT_LAG_BYTES, registerSseRoute } from "../src/sse.js";
 import { SessionRegistry as RealSessionRegistry, type SessionRegistry } from "../src/sessions.js";
 import type { DashEvent, SessionInfo, Sink } from "../src/types.js";
 
@@ -184,5 +184,108 @@ describe("SSE during the background boot scan", () => {
       await registry.stop();
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+// Tolerance sweep 2026-12-11: live writes were fire-and-forget, so a client
+// that stopped reading grew the heap without bound (one stalled client on a
+// 50 lines/s session: +210 MiB in 120 s). Frames are now serialized and a
+// client more than MAX_CLIENT_LAG_BYTES behind is dropped; EventSource then
+// reconnects with Last-Event-ID and resumes from there.
+describe("SSE back pressure", () => {
+  const sessions: SessionInfo[] = [{ sink: "tracecap", sessionId: "A", status: "live", lastSeq: 5, cwd: null, startedAt: null }];
+
+  it("disconnects a client that stops reading once it is MAX_CLIENT_LAG_BYTES behind, and cleans up", async () => {
+    const registry = new FakeRegistry(sessions);
+    const app = new Hono();
+    registerSseRoute(app, registry as unknown as SessionRegistry);
+    const res = await app.request("/api/stream?session=tracecap:A");
+    await new Promise((r) => setTimeout(r, 50)); // backlog (empty) done, live mode
+    expect(registry.listenerCount("event")).toBe(1);
+    const big = "x".repeat(1024 * 1024);
+    // The body is never read: frames pile up behind the first write.
+    for (let seq = 1; seq <= Math.ceil(MAX_CLIENT_LAG_BYTES / big.length) + 2; seq++) {
+      registry.emit("event", { ...makeDashEvent("tracecap", "A", seq), raw: { big } });
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    expect(registry.listenerCount("event")).toBe(0);
+    await res.body?.cancel();
+  });
+
+  it("delivers one valid frame larger than the lag cap to a reading client (Codex P2, PR #8)", async () => {
+    const registry = new FakeRegistry(sessions);
+    const huge = "z".repeat(MAX_CLIENT_LAG_BYTES + 1024 * 1024);
+    registry.seedHistory("tracecap", "A", [{ ...makeDashEvent("tracecap", "A", 1), raw: { huge } }, makeDashEvent("tracecap", "A", 2)]);
+    const app = new Hono();
+    registerSseRoute(app, registry as unknown as SessionRegistry);
+    const ids = await collectSseIds(await app.request("/api/stream?session=tracecap:A"), 500);
+    expect(ids).toEqual(["tracecap:A:1", "tracecap:A:2"]);
+  });
+
+  it("keeps a client that reads, however much it is sent", async () => {
+    const registry = new FakeRegistry(sessions);
+    const app = new Hono();
+    registerSseRoute(app, registry as unknown as SessionRegistry);
+    const res = await app.request("/api/stream?session=tracecap:A");
+    await new Promise((r) => setTimeout(r, 50));
+    const big = "x".repeat(1024 * 1024);
+    const reading = collectSseIds(res, 500);
+    for (let seq = 1; seq <= 20; seq++) {
+      registry.emit("event", { ...makeDashEvent("tracecap", "A", seq), raw: { big } });
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const ids = await reading;
+    expect(ids.length).toBe(20);
+  });
+
+  it("lets the event loop run while it replays a large backlog to a fast reader", async () => {
+    const registry = new FakeRegistry(sessions);
+    const pad = "y".repeat(100 * 1024);
+    registry.seedHistory("tracecap", "A", Array.from({ length: 200 }, (_, i) => ({ ...makeDashEvent("tracecap", "A", i + 1), raw: { pad } })));
+    const app = new Hono();
+    registerSseRoute(app, registry as unknown as SessionRegistry);
+    const res = await app.request("/api/stream?session=tracecap:A");
+    let turns = 0;
+    const tick = setInterval(() => turns++, 0);
+    // Count turns only until the last backlog frame arrives.
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    while (!text.includes("id: tracecap:A:200\n")) {
+      const { done, value } = (await reader.read()) as { done: boolean; value?: Uint8Array };
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    clearInterval(tick);
+    await reader.cancel();
+    expect(text).toContain("id: tracecap:A:200\n");
+    // ~20 MB at one yield per MB: the loop must turn during the replay, not only after it.
+    expect(turns).toBeGreaterThan(5);
+  });
+
+  it("resumes from Last-Event-ID on reconnect", async () => {
+    const registry = new FakeRegistry(sessions);
+    registry.seedHistory("tracecap", "A", [1, 2, 3, 4, 5].map((s) => makeDashEvent("tracecap", "A", s)));
+    const app = new Hono();
+    registerSseRoute(app, registry as unknown as SessionRegistry);
+    const res = await app.request("/api/stream?session=tracecap:A", { headers: { "Last-Event-ID": "tracecap:A:3" } });
+    expect(await collectSseIds(res)).toEqual(["tracecap:A:4", "tracecap:A:5"]);
+  });
+
+  it("keeps stream-line ids in their own namespace, for dedup and resume (Codex P2, PR #8)", async () => {
+    const registry = new FakeRegistry(sessions);
+    const stream = (line: number): DashEvent => ({ ...makeDashEvent("tracecap", "A", line), kind: "stream" });
+    // Event 1 and stream line 1 are different frames; stream line 9 is not event 9.
+    registry.seedHistory("tracecap", "A", [makeDashEvent("tracecap", "A", 1), stream(1), stream(9), stream(10), makeDashEvent("tracecap", "A", 2)]);
+    const app = new Hono();
+    registerSseRoute(app, registry as unknown as SessionRegistry);
+    expect(await collectSseIds(await app.request("/api/stream?session=tracecap:A"))).toEqual([
+      "tracecap:A:1",
+      "tracecap:A:stream:1",
+      "tracecap:A:stream:9",
+      "tracecap:A:stream:10",
+      "tracecap:A:2",
+    ]);
+    const res = await app.request("/api/stream?session=tracecap:A", { headers: { "Last-Event-ID": "tracecap:A:stream:9" } });
+    expect(await collectSseIds(res)).toEqual(["tracecap:A:stream:10", "tracecap:A:2"]);
   });
 });

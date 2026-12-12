@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync, appendFileSync, openSync, ftruncate
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FileTailer } from "../src/tailer.js";
+import { FileTailer, readTailLines } from "../src/tailer.js";
 
 describe("FileTailer", () => {
   let dir: string;
@@ -125,5 +125,67 @@ describe("FileTailer", () => {
     expect(tailer.poll().lines).toEqual([]);
     appendFileSync(filePath, bytes.subarray(split));
     expect(tailer.poll().lines.map((l) => l.text)).toEqual(['{"b":"é"}']);
+  });
+});
+
+// Tolerance sweep 2026-12-11: a cold open drained the whole file synchronously,
+// ~40 ms per MB (140 s for a 3.55 GB session). readTailLines reads only the
+// last window, backward, and must return exactly what a forward split would.
+describe("readTailLines", () => {
+  let dir: string;
+  let filePath: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "tracedeck-tail-"));
+    filePath = path.join(dir, "events.jsonl");
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Reference: every complete non-empty line, in order, and the byte after the last "\n". */
+  function naive(text: string, maxLines: number): { lines: string[]; end: number } {
+    const buf = Buffer.from(text, "utf8");
+    const last = buf.lastIndexOf(0x0a);
+    const done = last < 0 ? "" : buf.subarray(0, last + 1).toString("utf8");
+    const lines = done.split("\n").filter((l) => l.length > 0);
+    return { lines: lines.slice(Math.max(0, lines.length - maxLines)), end: last + 1 };
+  }
+
+  it("matches a forward split for every chunk size, window size and edge case", async () => {
+    const text = ['{"a":1}', "", "é€😀 multibyte", "x".repeat(300), "", "", "short", "z", "{\"tail\":true}"].join("\n") + "\nunterminated";
+    writeFileSync(filePath, text);
+    for (const chunk of [1, 2, 3, 5, 7, 16, 64, 1024]) {
+      for (const maxLines of [1, 2, 3, 6, 100]) {
+        expect(await readTailLines(filePath, maxLines, chunk), `chunk ${chunk} max ${maxLines}`).toEqual(naive(text, maxLines));
+      }
+    }
+  });
+
+  it("handles a file that starts with a newline, ends with one, or has none", async () => {
+    for (const text of ["\nfirst\nsecond\n", "only\n", "no newline at all", "", "\n\n\n"]) {
+      writeFileSync(filePath, text);
+      for (const chunk of [1, 4, 1024]) expect(await readTailLines(filePath, 10, chunk)).toEqual(naive(text, 10));
+    }
+  });
+
+  it("drops a line longer than maxLineBytes and keeps the lines around it", async () => {
+    writeFileSync(filePath, `before\n${"x".repeat(5000)}\nafter\nlast\n`);
+    const w = await readTailLines(filePath, 10, 64, 1000);
+    expect(w.lines).toEqual(["before", "after", "last"]);
+  });
+
+  it("returns nothing for a missing file", async () => {
+    expect(await readTailLines(path.join(dir, "absent.jsonl"), 10)).toEqual({ lines: [], end: 0 });
+  });
+
+  it("hands off to a FileTailer that reads only what comes after the window", async () => {
+    writeFileSync(filePath, "a\nb\npartial");
+    const w = await readTailLines(filePath, 10, 2);
+    expect(w.lines).toEqual(["a", "b"]);
+    const tailer = new FileTailer(filePath, 1024, 1024 * 1024, w.end);
+    appendFileSync(filePath, "-line\nc\n");
+    expect(tailer.poll().lines.map((l) => l.text)).toEqual(["partial-line", "c"]);
   });
 });

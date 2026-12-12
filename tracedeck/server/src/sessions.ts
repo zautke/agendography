@@ -3,7 +3,7 @@
 // Read-only downstream: never opens .offsets.json, never writes to any sink
 // file (architecture.md §3 item 5, sse-protocol.md §4).
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { FSWatcher } from "chokidar";
@@ -16,7 +16,7 @@ import {
   tracecapToDashEvent,
   type LegacyEnvelope,
 } from "./adapter.js";
-import { FileTailer, readEdgeLines } from "./tailer.js";
+import { FileTailer, readEdgeLines, readTailLines } from "./tailer.js";
 import type { DashEvent, SessionInfo, Sink } from "./types.js";
 import { watchSinkRoot } from "./watcher.js";
 
@@ -41,7 +41,25 @@ interface SessionState {
   hydrated: boolean;
   /** Monotonic counter marking the last hydrate, for LRU eviction. */
   hydratedAt: number;
+  /** Set while a disk load re-reads history: events up to `seq`, and stream
+   *  lines starting before byte `streamBytes`, were already announced (emitted
+   *  live, or listed by the boot index) and are recorded but not re-emitted.
+   *  Anything past them was appended since and is emitted, as the load
+   *  consumes it and the watcher's next poll will find nothing (Codex P2,
+   *  PR #8). Per session: a global flag let one session's load swallow every
+   *  other session's live events. */
+  replayThrough: { seq: number; streamBytes: number } | null;
+  /** End of the last eventstream.jsonl line announced, in bytes. */
+  streamBytes: number;
+  /** The in-flight disk load, shared by every concurrent reader. */
+  loading?: Promise<void> | undefined;
 }
+
+/** Text parsed per event-loop turn while loading a window. ~40 ms of work at
+ *  the measured ~25 MB/s, the event-loop stall ceiling of one slice. */
+const SLICE_BYTES = 1024 * 1024;
+
+const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 const ROOT_LINEAGE = { id: null, depth: 0, parentToolUseId: null } as const;
 
@@ -107,8 +125,6 @@ export class SessionRegistry extends EventEmitter {
   private watchers: FSWatcher[] = [];
   /** Monotonic tick for LRU ordering of hydrated sessions. */
   private hydrateClock = 0;
-  /** Set while replaying a session from disk, to suppress re-emission. */
-  private silent = false;
   private scan: ScanStatus = { ready: false, indexed: 0, total: 0 };
   private stopped = false;
 
@@ -192,11 +208,22 @@ export class SessionRegistry extends EventEmitter {
     }
   }
 
-  getRawBySeq(sink: Sink, sessionId: string, seq: number): unknown {
+  async getRawBySeq(sink: Sink, sessionId: string, seq: number): Promise<unknown> {
     const state = this.sessions.get(this.key(sink, sessionId));
     if (!state) return undefined;
-    this.hydrate(state);
-    return state.seqIndex.get(seq);
+    return this.readWindow(state, () => state.seqIndex.get(seq));
+  }
+
+  /** Runs `read` on a hydrated window. Another load can evict this session
+   *  between hydrate() resolving and this continuation running, so the check
+   *  and the read happen together, synchronously, and an evicted window is
+   *  loaded again (Codex P2, PR #8: 13 concurrent reads returned one empty
+   *  history). */
+  private async readWindow<T>(state: SessionState, read: () => T): Promise<T> {
+    for (;;) {
+      await this.hydrate(state);
+      if (state.hydrated) return read();
+    }
   }
 
   /** Drops a session's history window and seq index. Metadata is retained, so
@@ -224,29 +251,67 @@ export class SessionRegistry extends EventEmitter {
     state.streamLineNo = 0;
   }
 
-  /** Re-reads a released (or boot-indexed, never-read) session from disk into
-   *  its history window. Tailers are rebuilt so the read starts at byte 0, and
-   *  the replay is silent -- these events were already emitted
-   *  when they were first seen, so re-emitting them would duplicate ids on
-   *  every connected SSE stream. */
-  private hydrate(state: SessionState): void {
-    if (state.hydrated) {
-      state.hydratedAt = ++this.hydrateClock;
-      return;
-    }
-    this.attachTailers(state);
-    state.hydrated = true;
+  /** Ensures a released (or boot-indexed, never-read) session holds its
+   *  history window, loading it from disk if needed. Concurrent callers share
+   *  one load. Loops in case the window was evicted again before this caller
+   *  resumed. */
+  private async hydrate(state: SessionState): Promise<void> {
     state.hydratedAt = ++this.hydrateClock;
-    this.silent = true;
+    while (!state.hydrated) {
+      state.loading ??= this.load(state, false).finally(() => {
+        state.loading = undefined;
+      });
+      await state.loading;
+    }
+  }
+
+  /** Fills a session's history window from disk without holding the event
+   *  loop. tracecap events.jsonl is read backward to its last MAX_EVENTS lines
+   *  (the ring would keep only those anyway) and its tailer resumes at the
+   *  window's end; the rest (eventstream.jsonl, legacy files) drains one batch
+   *  per event-loop turn. A cold open used to drain the whole file
+   *  synchronously: ~40 ms per MB, 140 s for a 3.55 GB session, with every
+   *  client and /healthz frozen (tolerance sweep 2026-12-11).
+   *
+   *  `emit` false (a re-read): events already announced are recorded but not
+   *  re-emitted, or every connected SSE stream would see duplicate ids; ones
+   *  appended since are emitted (replayThrough). `emit` true: a live arrival,
+   *  streamed to clients now. */
+  private async load(state: SessionState, emit: boolean): Promise<void> {
+    state.replayThrough = emit ? null : { seq: state.lastSeq, streamBytes: state.streamBytes };
     try {
-      this.pollSession(state);
+      if (state.sink === "tracecap") {
+        const eventsPath = path.join(state.dir, "events.jsonl");
+        const window = await readTailLines(eventsPath, MAX_EVENTS);
+        state.tracecapTailers = {
+          events: new FileTailer(eventsPath, undefined, undefined, window.end),
+          stream: new FileTailer(path.join(state.dir, "eventstream.jsonl")),
+        };
+        state.streamLineNo = 0;
+        let parsed = 0;
+        for (const text of window.lines) {
+          const rec = parseTracecapLine(text);
+          const dashEvent = rec ? tracecapToDashEvent(rec) : null;
+          if (dashEvent) this.recordAndEmit(state, dashEvent);
+          parsed += text.length;
+          if (parsed >= SLICE_BYTES) {
+            parsed = 0;
+            await nextTurn();
+          }
+        }
+      } else {
+        this.attachTailers(state);
+      }
+      while (this.step(state)) await nextTurn();
+      state.hydrated = true;
     } catch (err) {
-      // Unreadable file: stay cold, so the next read retries from byte 0
+      // Unreadable file: stay cold, so the next read retries from scratch
       // instead of serving a partial window as if it were complete.
-      this.release(state);
+      state.history = [];
+      state.seqIndex = new Map();
       throw err;
     } finally {
-      this.silent = false;
+      state.replayThrough = null;
     }
     this.evictBeyondCap(state);
   }
@@ -268,22 +333,20 @@ export class SessionRegistry extends EventEmitter {
   }
 
   /** History entries with seq > since, for a client's replay/catch-up cursor. */
-  historySince(sink: Sink, sessionId: string, since: number): DashEvent[] {
+  async historySince(sink: Sink, sessionId: string, since: number): Promise<DashEvent[]> {
     const state = this.sessions.get(this.key(sink, sessionId));
     if (!state) return [];
     // A cursor at or past the session's head means the caller is pinning this
     // session, not reading it -- the scoped-stream case for every session the
     // client is NOT viewing. Answer from metadata without paying a hydrate.
     if (since >= state.lastSeq) return [];
-    this.hydrate(state);
-    return state.history.filter((e) => e.seq > since);
+    return this.readWindow(state, () => state.history.filter((e) => e.seq > since));
   }
 
-  fullHistory(sink: Sink, sessionId: string): DashEvent[] {
+  async fullHistory(sink: Sink, sessionId: string): Promise<DashEvent[]> {
     const state = this.sessions.get(this.key(sink, sessionId));
     if (!state) return [];
-    this.hydrate(state);
-    return state.history;
+    return this.readWindow(state, () => [...state.history]);
   }
 
   private key(sink: Sink, sessionId: string): string {
@@ -343,8 +406,10 @@ export class SessionRegistry extends EventEmitter {
       history: [],
       seqIndex: new Map(),
       streamLineNo: 0,
-      hydrated: announce,
+      hydrated: false,
       hydratedAt: ++this.hydrateClock,
+      replayThrough: null,
+      streamBytes: 0,
     };
     this.sessions.set(k, state);
     // A session discovered by the boot scan is cold by definition: nothing is
@@ -359,11 +424,19 @@ export class SessionRegistry extends EventEmitter {
       this.emit("session-indexed", { sink, sessionId });
       return;
     }
-    // Live arrival: a writer is active, so drain what exists (chokidar's
+    // Live arrival: a writer is active, so load what exists (chokidar's
     // ignoreInitial:true means pre-existing bytes raise no watcher event),
-    // stream it to clients now, and stay hydrated.
-    this.attachTailers(state);
-    this.pollSession(state);
+    // stream it to clients now, and stay hydrated. The directory may already
+    // hold a large file (a session moved back from cold storage), so this is
+    // the same bounded, yielding load as a re-read; metadata comes from the
+    // file edges first, as the tail window does not hold the session's start.
+    this.indexMetadata(state);
+    state.loading = this.load(state, true)
+      .catch((err: unknown) => console.error(`[tracedeck] load failed for ${sink} ${sessionId}:`, err))
+      .finally(() => {
+        state.loading = undefined;
+        this.emit("session-list-changed");
+      });
     this.emit("session-list-changed");
   }
 
@@ -418,6 +491,14 @@ export class SessionRegistry extends EventEmitter {
         }
       }
     }
+    // Indexed lines count as announced, as lastSeq does for events.jsonl.
+    if (state.sink === "tracecap") {
+      try {
+        state.streamBytes = Math.max(state.streamBytes, statSync(file("eventstream.jsonl")).size);
+      } catch {
+        // no stream file yet
+      }
+    }
   }
 
   private markDeleted(sink: Sink, sessionId: string): void {
@@ -460,26 +541,31 @@ export class SessionRegistry extends EventEmitter {
     }
     // A released session that starts being written again must be re-read from
     // disk first, otherwise its history would hold only the new tail and a
-    // viewer would see a truncated session.
-    this.hydrate(state);
-    this.pollSession(state);
+    // viewer would see a truncated session. The load may yield; the poll runs
+    // once it is done, so the two never read the same tailer at once.
+    // The poll runs in a continuation, outside the watcher's per-event
+    // try/catch, so it is caught here: an unreadable file (EACCES while the
+    // host writer holds it) costs this event, not the process
+    // (INC-2026-12-008; crashed the bench on the real corpus, 2026-12-11).
+    this.hydrate(state)
+      .then(() => this.pollSession(state))
+      .catch((err: unknown) => console.error(`[tracedeck] poll failed for ${sink} ${sessionId}:`, err));
   }
 
+  /** Drains every tailer of a hydrated session now. Live appends are small;
+   *  large backlogs go through load(), which yields between batches. */
   private pollSession(state: SessionState): void {
-    if (state.status === "ended") return;
-    if (state.sink === "legacy" && state.legacyTailers) {
-      this.pollLegacy(state);
-    } else if (state.sink === "tracecap" && state.tracecapTailers) {
-      this.pollTracecap(state);
-    }
+    if (state.loading) return; // the load drains to the end itself
+    while (this.step(state));
   }
 
-  // Each poll returns one chunk of a tailer's backlog, so a session's catch-up
-  // is a loop of bounded batches (the history ring keeps only MAX_EVENTS) rather
-  // than every line of a multi-GB file held in one array.
-  private pollLegacy(state: SessionState): void {
-    const { events, control } = state.legacyTailers as NonNullable<SessionState["legacyTailers"]>;
-    for (;;) {
+  /** One bounded batch from the session's tailers (each poll returns at most
+   *  one chunk, so a multi-GB backlog is never held in one array). Returns
+   *  true while unread bytes remain. */
+  private step(state: SessionState): boolean {
+    if (state.status === "ended") return false;
+    if (state.sink === "legacy" && state.legacyTailers) {
+      const { events, control } = state.legacyTailers;
       const ev = events.poll();
       const ct = control.poll();
       const eventEnvs = ev.lines
@@ -492,13 +578,10 @@ export class SessionRegistry extends EventEmitter {
         const dashEvent = legacyToDashEvent(env);
         if (dashEvent) this.recordAndEmit(state, dashEvent);
       }
-      if (!ev.more && !ct.more) break;
+      return ev.more || ct.more;
     }
-  }
-
-  private pollTracecap(state: SessionState): void {
-    const { events, stream } = state.tracecapTailers as NonNullable<SessionState["tracecapTailers"]>;
-    for (;;) {
+    if (state.sink === "tracecap" && state.tracecapTailers) {
+      const { events, stream } = state.tracecapTailers;
       const ev = events.poll();
       for (const line of ev.lines) {
         const rec = parseTracecapLine(line.text);
@@ -506,9 +589,7 @@ export class SessionRegistry extends EventEmitter {
         const dashEvent = tracecapToDashEvent(rec);
         if (dashEvent) this.recordAndEmit(state, dashEvent);
       }
-      if (!ev.more) break;
-    }
-    for (;;) {
+      if (ev.more) return true;
       const st = stream.poll();
       for (const line of st.lines) {
         const lineNo = state.streamLineNo++;
@@ -519,21 +600,28 @@ export class SessionRegistry extends EventEmitter {
           path.join(state.dir, "eventstream.jsonl"),
           new Date().toISOString(),
         );
-        if (dashEvent) this.recordAndEmit(state, dashEvent, true);
+        if (dashEvent) this.recordAndEmit(state, dashEvent, line.byteOffset);
       }
-      if (!st.more) break;
+      return st.more;
     }
+    return false;
   }
 
-  private recordAndEmit(state: SessionState, dashEvent: DashEvent, isStream = false): void {
-    if (!isStream) state.lastSeq = Math.max(state.lastSeq, dashEvent.seq);
+  /** `streamByte`: the line's byte offset in eventstream.jsonl, for a stream
+   *  event (its seq is a line number, not an events.jsonl seq). */
+  private recordAndEmit(state: SessionState, dashEvent: DashEvent, streamByte?: number): void {
+    const r = state.replayThrough;
+    const announced =
+      r !== null && (streamByte === undefined ? dashEvent.seq <= r.seq : streamByte < r.streamBytes);
+    if (streamByte === undefined) state.lastSeq = Math.max(state.lastSeq, dashEvent.seq);
+    else state.streamBytes = Math.max(state.streamBytes, streamByte + 1);
     if (state.cwd === null && dashEvent.cwd) state.cwd = dashEvent.cwd;
     if (state.startedAt === null) state.startedAt = dashEvent.ts;
     state.lastTs = dashEvent.ts;
     if (state.agentKind === null) state.agentKind = agentKindOf(dashEvent.raw);
     state.seqIndex.set(dashEvent.seq, dashEvent.raw);
     this.pushHistory(state, dashEvent);
-    if (!this.silent) this.emit("event", dashEvent);
+    if (!announced) this.emit("event", dashEvent);
   }
 
   /** Appends to the session's bounded ring (MAX_EVENTS) and prunes the

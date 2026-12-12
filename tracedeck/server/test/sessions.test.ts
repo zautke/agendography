@@ -4,7 +4,7 @@
 // (fix-wave-plan.md: cold-connect backlog must be bounded to the same window,
 // not fullHistory) — since fullHistory() just returns state.history, bounding
 // the underlying array bounds cold-connect replay for free.
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -55,13 +55,13 @@ describe("SessionRegistry — bounded per-session history (P1b/P1a regression)",
     rmSync(root, { recursive: true, force: true });
   });
 
-  it("never lets a session's history exceed MAX_EVENTS", () => {
-    const history = registry.fullHistory("tracecap", SESSION_ID);
+  it("never lets a session's history exceed MAX_EVENTS", async () => {
+    const history = await registry.fullHistory("tracecap", SESSION_ID);
     expect(history.length).toBe(MAX_EVENTS);
   });
 
-  it("keeps the most recent MAX_EVENTS entries, evicting the oldest first (ring, not truncation from the end)", () => {
-    const history = registry.fullHistory("tracecap", SESSION_ID);
+  it("keeps the most recent MAX_EVENTS entries, evicting the oldest first (ring, not truncation from the end)", async () => {
+    const history = await registry.fullHistory("tracecap", SESSION_ID);
     const seqs = history.map((e) => e.seq);
     const total = MAX_EVENTS + 500;
     expect(seqs[0]).toBe(total - MAX_EVENTS + 1);
@@ -73,13 +73,13 @@ describe("SessionRegistry — bounded per-session history (P1b/P1a regression)",
     expect(info?.lastSeq).toBe(MAX_EVENTS + 500);
   });
 
-  it("prunes seqIndex in lockstep: an evicted seq is no longer fetchable via /raw?seq= (getRawBySeq)", () => {
-    expect(registry.getRawBySeq("tracecap", SESSION_ID, 1)).toBeUndefined();
+  it("prunes seqIndex in lockstep: an evicted seq is no longer fetchable via /raw?seq= (getRawBySeq)", async () => {
+    expect(await registry.getRawBySeq("tracecap", SESSION_ID, 1)).toBeUndefined();
   });
 
-  it("still serves /raw?seq= for a seq inside the retained window", () => {
+  it("still serves /raw?seq= for a seq inside the retained window", async () => {
     const total = MAX_EVENTS + 500;
-    expect(registry.getRawBySeq("tracecap", SESSION_ID, total)).toBeDefined();
+    expect(await registry.getRawBySeq("tracecap", SESSION_ID, total)).toBeDefined();
   });
 });
 
@@ -143,46 +143,51 @@ describe("SessionRegistry — lazy hydration (2026-09-18 OOM regression)", () =>
     }
   });
 
-  it("re-reads a released session from disk in full when it is actually read", () => {
-    const history = registry.fullHistory("tracecap", SESSIONS[0] as string);
+  it("re-reads a released session from disk in full when it is actually read", async () => {
+    const history = await registry.fullHistory("tracecap", SESSIONS[0] as string);
     expect(history.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
   });
 
-  it("serves /raw?seq= from a released session by hydrating on demand", () => {
-    expect(registry.getRawBySeq("tracecap", SESSIONS[1] as string, 3)).toBeDefined();
+  it("serves /raw?seq= from a released session by hydrating on demand", async () => {
+    expect(await registry.getRawBySeq("tracecap", SESSIONS[1] as string, 3)).toBeDefined();
   });
 
-  it("does not hydrate a session whose cursor is already at its head (the scoped-stream pin)", () => {
+  it("does not hydrate a session whose cursor is already at its head (the scoped-stream pin)", async () => {
     const before = registry.hydratedSessionCount();
-    const backlog = registry.historySince("tracecap", SESSIONS[2] as string, EVENTS_PER_SESSION);
+    const backlog = await registry.historySince("tracecap", SESSIONS[2] as string, EVENTS_PER_SESSION);
     expect(backlog).toEqual([]);
     expect(registry.hydratedSessionCount()).toBe(before);
   });
 
-  it("hydrates when the cursor is behind the head, returning only newer events", () => {
-    const backlog = registry.historySince("tracecap", SESSIONS[3] as string, 3);
+  it("hydrates when the cursor is behind the head, returning only newer events", async () => {
+    const backlog = await registry.historySince("tracecap", SESSIONS[3] as string, 3);
     expect(backlog.map((e) => e.seq)).toEqual([4, 5]);
   });
 
-  it("never holds more than MAX_HYDRATED sessions, evicting least-recently-read first", () => {
-    for (const id of SESSIONS) registry.fullHistory("tracecap", id);
+  it("returns every session's window when more than MAX_HYDRATED are read at once (Codex P2, PR #8)", async () => {
+    const results = await Promise.all(SESSIONS.map((id) => registry.fullHistory("tracecap", id)));
+    for (const history of results) expect(history.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("never holds more than MAX_HYDRATED sessions, evicting least-recently-read first", async () => {
+    for (const id of SESSIONS) await registry.fullHistory("tracecap", id);
     expect(registry.hydratedSessionCount()).toBeLessThanOrEqual(MAX_HYDRATED);
     // The most recently read session survived eviction.
     const last = SESSIONS[SESSIONS.length - 1] as string;
-    expect(registry.fullHistory("tracecap", last).length).toBe(EVENTS_PER_SESSION);
+    expect((await registry.fullHistory("tracecap", last)).length).toBe(EVENTS_PER_SESSION);
   });
 
-  it("emits nothing while replaying from disk — a re-read must not duplicate live events", () => {
+  it("emits nothing while replaying from disk — a re-read must not duplicate live events", async () => {
     const seen: unknown[] = [];
     registry.on("event", (e) => seen.push(e));
-    registry.fullHistory("tracecap", SESSIONS[4] as string);
+    await registry.fullHistory("tracecap", SESSIONS[4] as string);
     expect(seen).toEqual([]);
   });
 
-  it("is idempotent: reading the same session twice yields identical history", () => {
+  it("is idempotent: reading the same session twice yields identical history", async () => {
     const id = SESSIONS[5] as string;
-    const first = registry.fullHistory("tracecap", id).map((e) => e.seq);
-    const second = registry.fullHistory("tracecap", id).map((e) => e.seq);
+    const first = (await registry.fullHistory("tracecap", id)).map((e) => e.seq);
+    const second = (await registry.fullHistory("tracecap", id)).map((e) => e.seq);
     expect(second).toEqual(first);
   });
 });
@@ -274,7 +279,7 @@ describe("SessionRegistry — bounded async boot scan (INC-2026-12-008)", () => 
 
   it("still hydrates a boot-indexed session in full on demand", async () => {
     await registry.start();
-    const seqs = registry.fullHistory("tracecap", BIG).map((e) => e.seq);
+    const seqs = (await registry.fullHistory("tracecap", BIG)).map((e) => e.seq);
     expect(seqs.length).toBe(FILLER + 1);
     expect(seqs[seqs.length - 1]).toBe(FILLER + 1);
   });
@@ -283,5 +288,129 @@ describe("SessionRegistry — bounded async boot scan (INC-2026-12-008)", () => 
     await registry.start();
     const order = registry.listSessions().map((s) => s.sessionId);
     expect(order).toEqual([BIG, "z-new-session", "a-old-session"]);
+  });
+});
+// Tolerance sweep 2026-12-11: hydrate drained a session's whole file in one
+// synchronous call (~40 ms per MB), freezing every client and /healthz -- 140 s
+// for a 3.55 GB session. It now reads only the last MAX_EVENTS lines and yields
+// between slices; and replay suppression is per session, so one session's load
+// cannot swallow another session's live events.
+describe("SessionRegistry — non-blocking hydrate (tolerance sweep 2026-12-11)", () => {
+  let root: string;
+  let traceDir: string;
+  let registry: SessionRegistry;
+  const PAD = "p".repeat(2048);
+
+  function line(sessionId: string, seq: number): string {
+    return JSON.stringify({ v: 1, ts: new Date(Date.UTC(2026, 11, 11, 0, 0, 0, seq)).toISOString(), seq, session_id: sessionId, event: "PreToolUse", source: "hook", raw: { seq, pad: PAD } });
+  }
+
+  function streamLine(n: number): string {
+    return JSON.stringify({ phase: "delta", event: { type: "delta", timestamp: new Date(Date.UTC(2026, 11, 12, 0, 0, n)).toISOString() } }) + "\n";
+  }
+
+  beforeEach(async () => {
+    root = mkdtempSync(path.join(tmpdir(), "tracedeck-nonblock-"));
+    traceDir = path.join(root, "tracecap");
+    for (const [id, n] of [["big", MAX_EVENTS * 2], ["live", 3]] as const) {
+      mkdirSync(path.join(traceDir, id), { recursive: true });
+      writeFileSync(path.join(traceDir, id, "events.jsonl"), Array.from({ length: n }, (_, i) => line(id, i + 1)).join("\n") + "\n");
+    }
+    writeFileSync(path.join(traceDir, "live", "eventstream.jsonl"), streamLine(0));
+    registry = new SessionRegistry(traceDir, path.join(root, "legacy-absent"));
+    await registry.start();
+  });
+
+  afterEach(async () => {
+    await registry.stop();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("returns the same window a full drain would, without reading the whole file", async () => {
+    const poll = vi.spyOn(FileTailer.prototype, "poll");
+    const seqs = (await registry.fullHistory("tracecap", "big")).map((e) => e.seq);
+    expect(seqs.length).toBe(MAX_EVENTS);
+    expect(seqs[0]).toBe(MAX_EVENTS + 1);
+    expect(seqs[seqs.length - 1]).toBe(MAX_EVENTS * 2);
+    // The tailer starts at the window's end: its polls find nothing left to read.
+    expect(poll.mock.results.every((r) => (r.value as { lines: unknown[] }).lines.length === 0)).toBe(true);
+    vi.restoreAllMocks();
+  });
+
+  it("lets the event loop run while it loads (~12 MB here)", async () => {
+    let turns = 0;
+    const tick = setInterval(() => turns++, 0);
+    await registry.fullHistory("tracecap", "big");
+    clearInterval(tick);
+    expect(turns).toBeGreaterThan(3);
+  });
+
+  it("shares one load between concurrent readers", async () => {
+    const [a, b] = await Promise.all([registry.fullHistory("tracecap", "big"), registry.historySince("tracecap", "big", 0)]);
+    expect(a.map((e) => e.seq)).toEqual(b.map((e) => e.seq));
+  });
+
+  it("survives an unreadable file on a live poll (EACCES while the host writer holds it)", async () => {
+    await registry.fullHistory("tracecap", "live");
+    const unhandled: unknown[] = [];
+    const onUnhandled = (r: unknown): void => void unhandled.push(r);
+    process.on("unhandledRejection", onUnhandled);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(FileTailer.prototype, "poll").mockImplementation(() => {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    });
+    try {
+      (registry as unknown as { handleFileChanged: (s: string, id: string, f: string) => void }).handleFileChanged("tracecap", "live", "events.jsonl");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("still emits another session's live events while one session loads", async () => {
+    await registry.fullHistory("tracecap", "live");
+    const seen: number[] = [];
+    registry.on("event", (e: { sessionId: string; seq: number }) => {
+      if (e.sessionId === "live") seen.push(e.seq);
+    });
+    const loading = registry.fullHistory("tracecap", "big");
+    appendFileSync(path.join(traceDir, "live", "events.jsonl"), line("live", 4) + "\n");
+    (registry as unknown as { handleFileChanged: (s: string, id: string, f: string) => void }).handleFileChanged("tracecap", "live", "events.jsonl");
+    await loading;
+    await new Promise((r) => setImmediate(r));
+    expect(seen).toEqual([4]);
+  });
+
+  it("emits an append that lands while a read loads the session, not the history it re-reads (Codex P2, PR #8)", async () => {
+    const seen: number[] = [];
+    registry.on("event", (e: { sessionId: string; seq: number }) => {
+      if (e.sessionId === "big") seen.push(e.seq);
+    });
+    const loading = registry.fullHistory("tracecap", "big");
+    await new Promise((r) => setImmediate(r));
+    appendFileSync(path.join(traceDir, "big", "events.jsonl"), line("big", MAX_EVENTS * 2 + 1) + "\n");
+    await loading;
+    expect(seen).toEqual([MAX_EVENTS * 2 + 1]);
+  });
+
+  it("emits stream lines appended since the session was announced, and only those", async () => {
+    const streamPath = path.join(traceDir, "live", "eventstream.jsonl");
+    const s = streamLine;
+    const seen: string[] = [];
+    registry.on("event", (e: { sessionId: string; kind: string; seq: number }) => {
+      if (e.sessionId === "live") seen.push(`${e.kind}:${e.seq}`);
+    });
+    appendFileSync(streamPath, s(1) + s(2)); // after the boot index: new; line 0 was indexed
+    await registry.fullHistory("tracecap", "live");
+    expect(seen).toEqual(["stream:1", "stream:2"]);
+    // Released, then re-read with one more line: only that line is new.
+    const internals = registry as unknown as { sessions: Map<string, unknown>; release: (s: unknown) => void };
+    internals.release(internals.sessions.get("tracecap:live"));
+    appendFileSync(streamPath, s(3));
+    await registry.fullHistory("tracecap", "live");
+    expect(seen).toEqual(["stream:1", "stream:2", "stream:3"]);
   });
 });
