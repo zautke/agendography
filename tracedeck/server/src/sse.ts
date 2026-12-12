@@ -97,11 +97,15 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
 
       // Back pressure. Every frame goes through one serialized chain, so the
       // response stream takes one write at a time and each write waits for
-      // the socket. `lag` counts bytes not yet taken; past
-      // MAX_CLIENT_LAG_BYTES the client is dropped. Aborting the stream alone
-      // cannot end a response whose socket never drains, so the socket goes too.
+      // the socket. `lag` counts bytes waiting behind the write in progress;
+      // past MAX_CLIENT_LAG_BYTES the client is dropped. The frame being
+      // written never counts, so one valid frame larger than the cap (lines up
+      // to MAX_LINE_BYTES are kept) still goes out (Codex P2, PR #8). Aborting
+      // the stream alone cannot end a response whose socket never drains, so
+      // the socket goes too.
       let lag = 0;
       let sinceYield = 0;
+      let pending = 0; // frames queued or being written
       let chain: Promise<void> = Promise.resolve();
       const dropIfLagging = (): void => {
         if (lag <= MAX_CLIENT_LAG_BYTES || stream.aborted) return;
@@ -111,16 +115,22 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
       };
       const send = (msg: SSEMessage & { data: string }): Promise<void> => {
         const size = msg.data.length;
-        lag += size;
         sinceYield += size;
-        dropIfLagging();
+        // A frame with nothing ahead of it is the write in progress, not lag.
+        const behind = pending > 0;
+        pending++;
+        if (behind) {
+          lag += size;
+          dropIfLagging();
+        }
         chain = chain
           .then(async () => {
+            if (behind) lag -= size;
             if (!stream.aborted) await stream.writeSSE(msg);
           })
           .catch(() => undefined)
           .finally(() => {
-            lag -= size;
+            pending--;
           });
         return chain;
       };
@@ -144,7 +154,8 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
       const onLiveEvent = (e: DashEvent): void => {
         if (!inScope(e.sink, e.sessionId)) return;
         if (buffering) {
-          const size = JSON.stringify(e).length;
+          // The first held event is exempt, as the write in progress is in send().
+          const size = liveBuffer.length === 0 ? 0 : JSON.stringify(e).length;
           liveBuffer.push({ e, size });
           lag += size;
           dropIfLagging();

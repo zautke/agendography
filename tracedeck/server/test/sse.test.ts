@@ -211,6 +211,16 @@ describe("SSE back pressure", () => {
     await res.body?.cancel();
   });
 
+  it("delivers one valid frame larger than the lag cap to a reading client (Codex P2, PR #8)", async () => {
+    const registry = new FakeRegistry(sessions);
+    const huge = "z".repeat(MAX_CLIENT_LAG_BYTES + 1024 * 1024);
+    registry.seedHistory("tracecap", "A", [{ ...makeDashEvent("tracecap", "A", 1), raw: { huge } }, makeDashEvent("tracecap", "A", 2)]);
+    const app = new Hono();
+    registerSseRoute(app, registry as unknown as SessionRegistry);
+    const ids = await collectSseIds(await app.request("/api/stream?session=tracecap:A"), 500);
+    expect(ids).toEqual(["tracecap:A:1", "tracecap:A:2"]);
+  });
+
   it("keeps a client that reads, however much it is sent", async () => {
     const registry = new FakeRegistry(sessions);
     const app = new Hono();
