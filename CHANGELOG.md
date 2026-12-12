@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.0] - 2026-12-11
+### Fixed
+- **Opening a large session froze TraceDeck.** A cold open drained the session's whole `events.jsonl` synchronously, at ~40 ms per MB. Every client, the SSE heartbeats and `/healthz` stopped meanwhile: 140 s for a 3.55 GB session. An unscoped `/api/stream` was frozen for 227 s, and 393 of 1,176 `/healthz` probes failed.
+  - `readTailLines` now reads only the last `MAX_EVENTS` lines, backward, one 1 MB chunk per event-loop turn. The tailer resumes at the window's end, and the ring ends up holding exactly what a full drain would.
+  - Hydrate is async: one load per session, shared by every reader, yielding per 1 MB parsed.
+  - Live arrivals and legacy files take the same path.
+  - Replay suppression is per session, so one session's load cannot swallow another's live events.
+  - Measured on the real corpus (9 sessions, 1 MB to 3.55 GB): backlog delivered in 0.05–1.7 s at every size, and no `/healthz` probe over 1 s (was up to 762 per open). Unscoped stream: 6.1 s, `/healthz` p50 5 ms, no failures.
+- **Live SSE writes were fire-and-forget, so a client that stopped reading grew the heap without bound** (+150 MiB over the no-client control in 120 s at 50 lines/s).
+  - Every frame now goes through one serialized, awaited write chain.
+  - A client more than `MAX_CLIENT_LAG_BYTES` (8 MiB) behind is dropped and its socket destroyed. This counts queued frames plus live events held while its backlog replays. Measured: dropped at 8.4 MB, with memory equal to the control.
+  - Reconnects resume from `Last-Event-ID`.
+  - Replay yields per 1 MB written. A fast reader used to keep every write on a microtask and hold the loop for the whole window: 2.1 s for 57 MB.
+- **An unreadable file during a live poll (EACCES while the host writer holds it) is logged, not fatal.** The poll had moved into a promise continuation, outside the watcher's try/catch, and crashed the bench on the real sink.
+### Added
+- `tracedeck/scripts/tolerance.mjs`: one load against a running server. It probes `/healthz` every 100 ms and samples `docker stats`, in `stream`, `stall` or `idle` mode, and prints one JSON line.
+- `tracedeck/scripts/live-append.mjs`: replays real tracecap lines into a live session at a fixed rate.
+
 ## [0.7.0] - 2026-12-08
 ### Added
 - `tracecap/scripts/trace-curate.py` (uv script): ranks a sink's sessions by signal (distinct tools, tool calls, prompts, subagents, distinct events, assistant turns, active minutes, both capture planes; log-scaled), keeps the top `--keep` (default 50) plus sessions written within `--hot-hours`, moves the rest to `--archive` and writes a `_manifest-<ts>.json` there. Dry run unless `--apply`. Safe on a live sink: freshness rechecked before each move, files vanishing mid-scan tolerated, fields read from the whole event envelope, overlapping sink/archive refused (exit 2), archive collisions skipped and reported, and every run writes its own manifest (exclusive create) recording each outcome (`moved`, `kept-hot`, `skipped-collision`, `failed`). `test_trace_curate.py`: 6 tests.
