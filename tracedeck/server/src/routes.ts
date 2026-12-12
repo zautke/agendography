@@ -62,14 +62,14 @@ export function registerRestRoutes(app: Hono, registry: SessionRegistry): void {
     return c.body(body);
   });
 
-  app.get("/api/sessions/:id/raw", (c) => {
+  app.get("/api/sessions/:id/raw", async (c) => {
     const sessionId = c.req.param("id");
     const seqParam = c.req.query("seq");
     const seq = seqParam === undefined ? NaN : Number(seqParam);
     if (!Number.isFinite(seq)) return c.json({ error: "seq is required" }, 400);
     const sink = resolveSink(c.req.query("sink"), registry, sessionId);
     if (!sink) return c.json({ error: "unknown session" }, 404);
-    const raw = registry.getRawBySeq(sink, sessionId, seq);
+    const raw = await registry.getRawBySeq(sink, sessionId, seq);
     if (raw === undefined) return c.json({ error: "seq not seen" }, 404);
     return c.json({ sink, sessionId, seq, raw } as object);
   });
