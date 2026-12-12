@@ -518,10 +518,13 @@ export class SessionRegistry extends EventEmitter {
     // disk first, otherwise its history would hold only the new tail and a
     // viewer would see a truncated session. The load may yield; the poll runs
     // once it is done, so the two never read the same tailer at once.
-    this.hydrate(state).then(
-      () => this.pollSession(state),
-      (err: unknown) => console.error(`[tracedeck] reload failed for ${sink} ${sessionId}:`, err),
-    );
+    // The poll runs in a continuation, outside the watcher's per-event
+    // try/catch, so it is caught here: an unreadable file (EACCES while the
+    // host writer holds it) costs this event, not the process
+    // (INC-2026-12-008; crashed the bench on the real corpus, 2026-12-11).
+    this.hydrate(state)
+      .then(() => this.pollSession(state))
+      .catch((err: unknown) => console.error(`[tracedeck] poll failed for ${sink} ${sessionId}:`, err));
   }
 
   /** Drains every tailer of a hydrated session now. Live appends are small;

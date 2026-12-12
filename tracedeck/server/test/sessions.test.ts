@@ -340,6 +340,26 @@ describe("SessionRegistry — non-blocking hydrate (tolerance sweep 2026-12-11)"
     expect(a.map((e) => e.seq)).toEqual(b.map((e) => e.seq));
   });
 
+  it("survives an unreadable file on a live poll (EACCES while the host writer holds it)", async () => {
+    await registry.fullHistory("tracecap", "live");
+    const unhandled: unknown[] = [];
+    const onUnhandled = (r: unknown): void => void unhandled.push(r);
+    process.on("unhandledRejection", onUnhandled);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(FileTailer.prototype, "poll").mockImplementation(() => {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    });
+    try {
+      (registry as unknown as { handleFileChanged: (s: string, id: string, f: string) => void }).handleFileChanged("tracecap", "live", "events.jsonl");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      vi.restoreAllMocks();
+    }
+  });
+
   it("still emits another session's live events while one session loads", async () => {
     await registry.fullHistory("tracecap", "live");
     const seen: number[] = [];

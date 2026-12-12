@@ -2,8 +2,7 @@
 // in process memory, NEVER opens `.offsets.json`, NEVER writes to any sink file.
 // See docs/blackboard/tracedeck/phase-2/architecture.md §3 item 5 (offset-ownership,
 // binding) and sse-protocol.md §4.
-import { closeSync, openSync, readSync, statSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 
 export interface TailLine {
   /** Complete line text (no trailing \n), UTF-8 decoded. */
@@ -132,27 +131,30 @@ export interface TailWindow {
   end: number;
 }
 
-/** The last `maxLines` complete lines of a file, read backward from EOF in
- *  `chunkBytes` async reads, so the cost is the window, not the file (a cold
- *  open of a 3.55 GB session drained the whole file and held the event loop
- *  for 140 s; tolerance sweep 2026-12-11). Each read is a real await, so the
- *  event loop runs between chunks. Missing file: no lines, end 0. A line
- *  longer than MAX_LINE_BYTES is dropped, as FileTailer does. */
+/** The last `maxLines` complete lines of a file, read backward from EOF one
+ *  `chunkBytes` chunk per event-loop turn, so the cost is the window, not the
+ *  file (a cold open of a 3.55 GB session drained the whole file and held the
+ *  event loop for 140 s; tolerance sweep 2026-12-11). Missing file: no lines,
+ *  end 0. A line longer than MAX_LINE_BYTES is dropped, as FileTailer does. */
 export async function readTailLines(
   filePath: string,
   maxLines: number,
   chunkBytes = DEFAULT_CHUNK_BYTES,
   maxLineBytes = MAX_LINE_BYTES,
 ): Promise<TailWindow> {
-  let fh;
+  // Synchronous reads, one chunk per event-loop turn. Async fs calls queue on
+  // libuv's 4-thread pool, which chokidar's stat polling keeps saturated on a
+  // real sink (22,784 polled entries over the Docker Desktop bind mount): an
+  // async tail read of a 125 MB session delivered nothing in 15 s there.
+  let fd: number;
   try {
-    fh = await open(filePath, "r");
+    fd = openSync(filePath, "r");
   } catch {
     return { lines: [], end: 0 };
   }
   try {
     const out: Buffer[] = []; // complete lines, newest first
-    let pos = (await fh.stat()).size;
+    let pos = fstatSync(fd).size;
     let end = -1; // byte after the last "\n" in the file
     // Bytes from `pos` to the start of the newest line not yet emitted. Unless
     // `seek` is set it ends with that line's "\n" terminator.
@@ -160,11 +162,13 @@ export async function readTailLines(
     // True until a "\n" bounds the right edge: at EOF (an unterminated final
     // line is skipped) and after dropping an oversized line.
     let seek = true;
+    let reads = 0;
     while (pos > 0 && out.length < maxLines) {
       const len = Math.min(chunkBytes, pos);
       pos -= len;
+      if (reads++ > 0) await new Promise<void>((resolve) => setImmediate(resolve));
       const buf = Buffer.alloc(len);
-      const { bytesRead } = await fh.read(buf, 0, len, pos);
+      const bytesRead = readSync(fd, buf, 0, len, pos);
       let data = Buffer.concat([buf.subarray(0, bytesRead), carry]);
       if (seek) {
         const last = data.lastIndexOf(NEWLINE);
@@ -194,7 +198,7 @@ export async function readTailLines(
     if (pos === 0 && !seek && out.length < maxLines && carry.length > 1) out.push(carry.subarray(0, carry.length - 1));
     return { lines: out.reverse().map((b) => b.toString("utf8")), end: Math.max(end, 0) };
   } finally {
-    await fh.close();
+    closeSync(fd);
   }
 }
 
