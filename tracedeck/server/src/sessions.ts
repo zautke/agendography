@@ -205,8 +205,19 @@ export class SessionRegistry extends EventEmitter {
   async getRawBySeq(sink: Sink, sessionId: string, seq: number): Promise<unknown> {
     const state = this.sessions.get(this.key(sink, sessionId));
     if (!state) return undefined;
-    await this.hydrate(state);
-    return state.seqIndex.get(seq);
+    return this.readWindow(state, () => state.seqIndex.get(seq));
+  }
+
+  /** Runs `read` on a hydrated window. Another load can evict this session
+   *  between hydrate() resolving and this continuation running, so the check
+   *  and the read happen together, synchronously, and an evicted window is
+   *  loaded again (Codex P2, PR #8: 13 concurrent reads returned one empty
+   *  history). */
+  private async readWindow<T>(state: SessionState, read: () => T): Promise<T> {
+    for (;;) {
+      await this.hydrate(state);
+      if (state.hydrated) return read();
+    }
   }
 
   /** Drops a session's history window and seq index. Metadata is retained, so
@@ -322,15 +333,13 @@ export class SessionRegistry extends EventEmitter {
     // session, not reading it -- the scoped-stream case for every session the
     // client is NOT viewing. Answer from metadata without paying a hydrate.
     if (since >= state.lastSeq) return [];
-    await this.hydrate(state);
-    return state.history.filter((e) => e.seq > since);
+    return this.readWindow(state, () => state.history.filter((e) => e.seq > since));
   }
 
   async fullHistory(sink: Sink, sessionId: string): Promise<DashEvent[]> {
     const state = this.sessions.get(this.key(sink, sessionId));
     if (!state) return [];
-    await this.hydrate(state);
-    return [...state.history];
+    return this.readWindow(state, () => [...state.history]);
   }
 
   private key(sink: Sink, sessionId: string): string {

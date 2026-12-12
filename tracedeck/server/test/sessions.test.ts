@@ -164,6 +164,11 @@ describe("SessionRegistry — lazy hydration (2026-09-18 OOM regression)", () =>
     expect(backlog.map((e) => e.seq)).toEqual([4, 5]);
   });
 
+  it("returns every session's window when more than MAX_HYDRATED are read at once (Codex P2, PR #8)", async () => {
+    const results = await Promise.all(SESSIONS.map((id) => registry.fullHistory("tracecap", id)));
+    for (const history of results) expect(history.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
+  });
+
   it("never holds more than MAX_HYDRATED sessions, evicting least-recently-read first", async () => {
     for (const id of SESSIONS) await registry.fullHistory("tracecap", id);
     expect(registry.hydratedSessionCount()).toBeLessThanOrEqual(MAX_HYDRATED);
