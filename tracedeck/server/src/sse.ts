@@ -26,11 +26,18 @@ export const MAX_CLIENT_LAG_BYTES = 8 * 1024 * 1024;
  *  measured on the bench after the hydrate fix (2026-12-11). */
 const REPLAY_SLICE_BYTES = 1024 * 1024;
 
-/** A `Last-Event-ID` (`sink:sessionId:seq`, the `id:` of every event frame)
- *  as a resume cursor. */
-function parseLastEventId(raw: string | undefined): [string, number] | null {
-  const m = raw ? /^([^:]+:[^:]+):(\d+)$/.exec(raw.trim()) : null;
-  return m ? [m[1] as string, Number(m[2])] : null;
+/** A frame's SSE `id:` (sse-protocol.md §2): `sink:sessionId:seq`, or
+ *  `sink:sessionId:stream:lineNo` for a Plane-2 stream line, whose numbering
+ *  is independent of events.jsonl seq. One namespace for both let stream line
+ *  9 resume as event 9, and collide with it in the dedup set (Codex P2, PR #8). */
+function frameId(e: DashEvent): string {
+  return `${e.sink}:${e.sessionId}:${e.kind === "stream" ? "stream:" : ""}${e.seq}`;
+}
+
+/** A `Last-Event-ID` as `[sink:sessionId, frame id]`. */
+function parseLastEventId(raw: string | undefined): [string, string] | null {
+  const m = raw ? /^([^:]+:[^:]+):(?:stream:)?\d+$/.exec(raw.trim()) : null;
+  return m ? [m[1] as string, m[0]] : null;
 }
 
 /** `since` is a comma-separated list of cursors. sse-protocol.md §1 defines the
@@ -67,10 +74,10 @@ function sessionListPayload(registry: SessionRegistry): string {
 export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
   app.get("/api/stream", (c) => {
     const since = parseSince(c.req.query("since") ?? null);
-    // EventSource sends the last id it saw when it reconnects; resume there
-    // unless the query already carries a cursor for that session.
-    const resume = parseLastEventId(c.req.header("last-event-id"));
-    if (resume && !since.byKey.has(resume[0])) since.byKey.set(resume[0], resume[1]);
+    // EventSource sends the last id it saw when it reconnects; resume after
+    // that frame unless the query already carries a cursor for that session.
+    const last = parseLastEventId(c.req.header("last-event-id"));
+    const resume = last && !since.byKey.has(last[0]) ? last : null;
     const socket = (c.env as HttpBindings | undefined)?.incoming?.socket;
     // `session=<sink:sessionId>` scopes backlog AND live events to one session.
     // Replaces pinning every other session via `since=`, whose URL grows with
@@ -137,7 +144,7 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
 
       const sentIds = new Set<string>();
       const writeDashEvent = (e: DashEvent): Promise<void> => {
-        const id = `${e.sink}:${e.sessionId}:${e.seq}`;
+        const id = frameId(e);
         if (sentIds.has(id)) return Promise.resolve();
         sentIds.add(id);
         return send({ event: e.kind === "marker" ? "marker" : "event", id, data: JSON.stringify(e) });
@@ -171,8 +178,18 @@ export function registerSseRoute(app: Hono, registry: SessionRegistry): void {
         if (!inScope(sink, sessionId) || replayed.has(key)) return;
         replayed.add(key);
         const cursor = since.byKey.get(key) ?? since.bySessionId.get(sessionId);
-        const backlog =
-          cursor !== undefined ? await registry.historySince(sink, sessionId, cursor) : await registry.fullHistory(sink, sessionId);
+        let backlog: DashEvent[];
+        if (resume?.[0] === key) {
+          // Everything after the frame the client last saw, in the order it
+          // was sent. Not in the window: the client is further behind than
+          // the window reaches, so all of it is newer.
+          const all = await registry.fullHistory(sink, sessionId);
+          backlog = all.slice(all.findLastIndex((e) => frameId(e) === resume[1]) + 1);
+        } else if (cursor !== undefined) {
+          backlog = await registry.historySince(sink, sessionId, cursor);
+        } else {
+          backlog = await registry.fullHistory(sink, sessionId);
+        }
         for (const e of backlog) {
           if (stream.aborted) break;
           await writeDashEvent(e);

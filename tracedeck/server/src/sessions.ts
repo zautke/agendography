@@ -3,7 +3,7 @@
 // Read-only downstream: never opens .offsets.json, never writes to any sink
 // file (architecture.md §3 item 5, sse-protocol.md §4).
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { FSWatcher } from "chokidar";
@@ -41,10 +41,16 @@ interface SessionState {
   hydrated: boolean;
   /** Monotonic counter marking the last hydrate, for LRU eviction. */
   hydratedAt: number;
-  /** True while a disk load fills history that was already emitted once, so
-   *  it is recorded but not re-emitted. Per session: a global flag let one
-   *  session's load swallow every other session's live events. */
-  replaying: boolean;
+  /** Set while a disk load re-reads history: events up to `seq`, and stream
+   *  lines starting before byte `streamBytes`, were already announced (emitted
+   *  live, or listed by the boot index) and are recorded but not re-emitted.
+   *  Anything past them was appended since and is emitted, as the load
+   *  consumes it and the watcher's next poll will find nothing (Codex P2,
+   *  PR #8). Per session: a global flag let one session's load swallow every
+   *  other session's live events. */
+  replayThrough: { seq: number; streamBytes: number } | null;
+  /** End of the last eventstream.jsonl line announced, in bytes. */
+  streamBytes: number;
   /** The in-flight disk load, shared by every concurrent reader. */
   loading?: Promise<void> | undefined;
 }
@@ -267,11 +273,12 @@ export class SessionRegistry extends EventEmitter {
    *  synchronously: ~40 ms per MB, 140 s for a 3.55 GB session, with every
    *  client and /healthz frozen (tolerance sweep 2026-12-11).
    *
-   *  `emit` false (a re-read): these events were emitted when first seen, so
-   *  they are recorded but not re-emitted, or every connected SSE stream would
-   *  see duplicate ids. `emit` true: a live arrival, streamed to clients now. */
+   *  `emit` false (a re-read): events already announced are recorded but not
+   *  re-emitted, or every connected SSE stream would see duplicate ids; ones
+   *  appended since are emitted (replayThrough). `emit` true: a live arrival,
+   *  streamed to clients now. */
   private async load(state: SessionState, emit: boolean): Promise<void> {
-    state.replaying = !emit;
+    state.replayThrough = emit ? null : { seq: state.lastSeq, streamBytes: state.streamBytes };
     try {
       if (state.sink === "tracecap") {
         const eventsPath = path.join(state.dir, "events.jsonl");
@@ -304,7 +311,7 @@ export class SessionRegistry extends EventEmitter {
       state.seqIndex = new Map();
       throw err;
     } finally {
-      state.replaying = false;
+      state.replayThrough = null;
     }
     this.evictBeyondCap(state);
   }
@@ -401,7 +408,8 @@ export class SessionRegistry extends EventEmitter {
       streamLineNo: 0,
       hydrated: false,
       hydratedAt: ++this.hydrateClock,
-      replaying: false,
+      replayThrough: null,
+      streamBytes: 0,
     };
     this.sessions.set(k, state);
     // A session discovered by the boot scan is cold by definition: nothing is
@@ -481,6 +489,14 @@ export class SessionRegistry extends EventEmitter {
           state.lastSeq = e.seq;
           state.lastTs = e.ts;
         }
+      }
+    }
+    // Indexed lines count as announced, as lastSeq does for events.jsonl.
+    if (state.sink === "tracecap") {
+      try {
+        state.streamBytes = Math.max(state.streamBytes, statSync(file("eventstream.jsonl")).size);
+      } catch {
+        // no stream file yet
       }
     }
   }
@@ -584,22 +600,28 @@ export class SessionRegistry extends EventEmitter {
           path.join(state.dir, "eventstream.jsonl"),
           new Date().toISOString(),
         );
-        if (dashEvent) this.recordAndEmit(state, dashEvent, true);
+        if (dashEvent) this.recordAndEmit(state, dashEvent, line.byteOffset);
       }
       return st.more;
     }
     return false;
   }
 
-  private recordAndEmit(state: SessionState, dashEvent: DashEvent, isStream = false): void {
-    if (!isStream) state.lastSeq = Math.max(state.lastSeq, dashEvent.seq);
+  /** `streamByte`: the line's byte offset in eventstream.jsonl, for a stream
+   *  event (its seq is a line number, not an events.jsonl seq). */
+  private recordAndEmit(state: SessionState, dashEvent: DashEvent, streamByte?: number): void {
+    const r = state.replayThrough;
+    const announced =
+      r !== null && (streamByte === undefined ? dashEvent.seq <= r.seq : streamByte < r.streamBytes);
+    if (streamByte === undefined) state.lastSeq = Math.max(state.lastSeq, dashEvent.seq);
+    else state.streamBytes = Math.max(state.streamBytes, streamByte + 1);
     if (state.cwd === null && dashEvent.cwd) state.cwd = dashEvent.cwd;
     if (state.startedAt === null) state.startedAt = dashEvent.ts;
     state.lastTs = dashEvent.ts;
     if (state.agentKind === null) state.agentKind = agentKindOf(dashEvent.raw);
     state.seqIndex.set(dashEvent.seq, dashEvent.raw);
     this.pushHistory(state, dashEvent);
-    if (!state.replaying) this.emit("event", dashEvent);
+    if (!announced) this.emit("event", dashEvent);
   }
 
   /** Appends to the session's bounded ring (MAX_EVENTS) and prunes the

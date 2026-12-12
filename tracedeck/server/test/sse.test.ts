@@ -270,4 +270,22 @@ describe("SSE back pressure", () => {
     const res = await app.request("/api/stream?session=tracecap:A", { headers: { "Last-Event-ID": "tracecap:A:3" } });
     expect(await collectSseIds(res)).toEqual(["tracecap:A:4", "tracecap:A:5"]);
   });
+
+  it("keeps stream-line ids in their own namespace, for dedup and resume (Codex P2, PR #8)", async () => {
+    const registry = new FakeRegistry(sessions);
+    const stream = (line: number): DashEvent => ({ ...makeDashEvent("tracecap", "A", line), kind: "stream" });
+    // Event 1 and stream line 1 are different frames; stream line 9 is not event 9.
+    registry.seedHistory("tracecap", "A", [makeDashEvent("tracecap", "A", 1), stream(1), stream(9), stream(10), makeDashEvent("tracecap", "A", 2)]);
+    const app = new Hono();
+    registerSseRoute(app, registry as unknown as SessionRegistry);
+    expect(await collectSseIds(await app.request("/api/stream?session=tracecap:A"))).toEqual([
+      "tracecap:A:1",
+      "tracecap:A:stream:1",
+      "tracecap:A:stream:9",
+      "tracecap:A:stream:10",
+      "tracecap:A:2",
+    ]);
+    const res = await app.request("/api/stream?session=tracecap:A", { headers: { "Last-Event-ID": "tracecap:A:stream:9" } });
+    expect(await collectSseIds(res)).toEqual(["tracecap:A:stream:10", "tracecap:A:2"]);
+  });
 });

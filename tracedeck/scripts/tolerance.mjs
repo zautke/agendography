@@ -10,7 +10,8 @@ function Usage() {
   return `Usage: tolerance.mjs -u|--url URL [-q|--query "session=tracecap:<id>"] [-c|--container NAME]
   [-m|--mode stream|stall|idle] [-i|--idle-ms 3000] [-t|--timeout-ms 900000] [-p|--probe-ms 100]
   [-d|--duration-ms 60000] [-l|--label TEXT] [-h|--help]
-  stream: read the stream as fast as possible until the backlog is done.
+  stream: read the stream as fast as possible until every in-scope session's newest event
+          has arrived (headsMissing 0), then --idle-ms without frames.
   stall:  open the stream and never read it (a stalled client) for --duration-ms.
   idle:   no client, probes and memory only, for --duration-ms (the control run).`;
 }
@@ -41,7 +42,6 @@ const now = () => performance.now() - t0;
 
 // --- /healthz probes: one request every probeMs, overlapping, so a blocked loop shows as latency.
 const probes = [];
-let lastProbeDone = -1;
 let probing = true;
 const probeTimer = setInterval(() => {
   const start = now();
@@ -49,7 +49,6 @@ const probeTimer = setInterval(() => {
     .then((r) => r.arrayBuffer())
     .then(() => {
       probes.push(now() - start);
-      lastProbeDone = now();
     })
     .catch(() => probes.push(Infinity));
 }, probeMs);
@@ -71,9 +70,23 @@ async function sampleMem() {
 const memDone = sampleMem();
 
 const streamUrl = `${a.url}/api/stream${a.query ? `?${a.query}` : ""}`;
-const r = { label: a.label, mode: a.mode, query: a.query, ttfbMs: null, firstEventMs: null, lastEventMs: null, events: 0, bytes: 0, timedOut: false };
+const r = { label: a.label, mode: a.mode, query: a.query, ttfbMs: null, firstEventMs: null, lastEventMs: null, events: 0, bytes: 0, headsMissing: null, timedOut: false };
+
+/** The `id:` of each in-scope session's newest event, from the session list taken before
+ *  connecting. Every backlog replay ends with it, so seeing all of them is the explicit
+ *  completion signal: a quiet stream alone can be a hydrate still loading. */
+async function expectedHeads() {
+  const only = new URLSearchParams(a.query).get("session");
+  const { sessions } = await (await fetch(`${a.url}/api/sessions`)).json();
+  return new Set(
+    sessions
+      .filter((s) => s.lastSeq > 0 && (only === null || only === `${s.sink}:${s.sessionId}`))
+      .map((s) => `${s.sink}:${s.sessionId}:${s.lastSeq}`),
+  );
+}
 
 async function runStream() {
+  const heads = await expectedHeads();
   const ctl = new AbortController();
   const res = await fetch(streamUrl, { signal: ctl.signal });
   r.ttfbMs = now();
@@ -82,9 +95,8 @@ async function runStream() {
   let buf = "";
   let lastFrame = now();
   const watchdog = setInterval(() => {
-    const idle = now() - lastFrame;
-    // Done: no frames for idleMs while /healthz kept answering, so the loop is free and the replay is over.
-    if (idle >= idleMs && lastProbeDone > lastFrame + idleMs / 2) ctl.abort();
+    // Done: every head has arrived, then no frames for idleMs (stream lines after the head).
+    if (heads.size === 0 && now() - lastFrame >= idleMs) ctl.abort();
     if (now() > timeoutMs) {
       r.timedOut = true;
       ctl.abort();
@@ -102,6 +114,7 @@ async function runStream() {
         buf = buf.slice(i + 2);
         const ev = /^event: (\S+)/m.exec(frame)?.[1];
         if (ev === "event" || ev === "marker") {
+          heads.delete(/^id: (.+)$/m.exec(frame)?.[1]);
           r.events++;
           r.firstEventMs ??= now();
           r.lastEventMs = now();
@@ -115,6 +128,7 @@ async function runStream() {
     // aborted by the watchdog
   } finally {
     clearInterval(watchdog);
+    r.headsMissing = heads.size;
   }
 }
 

@@ -305,6 +305,10 @@ describe("SessionRegistry — non-blocking hydrate (tolerance sweep 2026-12-11)"
     return JSON.stringify({ v: 1, ts: new Date(Date.UTC(2026, 11, 11, 0, 0, 0, seq)).toISOString(), seq, session_id: sessionId, event: "PreToolUse", source: "hook", raw: { seq, pad: PAD } });
   }
 
+  function streamLine(n: number): string {
+    return JSON.stringify({ phase: "delta", event: { type: "delta", timestamp: new Date(Date.UTC(2026, 11, 12, 0, 0, n)).toISOString() } }) + "\n";
+  }
+
   beforeEach(async () => {
     root = mkdtempSync(path.join(tmpdir(), "tracedeck-nonblock-"));
     traceDir = path.join(root, "tracecap");
@@ -312,6 +316,7 @@ describe("SessionRegistry — non-blocking hydrate (tolerance sweep 2026-12-11)"
       mkdirSync(path.join(traceDir, id), { recursive: true });
       writeFileSync(path.join(traceDir, id, "events.jsonl"), Array.from({ length: n }, (_, i) => line(id, i + 1)).join("\n") + "\n");
     }
+    writeFileSync(path.join(traceDir, "live", "eventstream.jsonl"), streamLine(0));
     registry = new SessionRegistry(traceDir, path.join(root, "legacy-absent"));
     await registry.start();
   });
@@ -377,5 +382,35 @@ describe("SessionRegistry — non-blocking hydrate (tolerance sweep 2026-12-11)"
     await loading;
     await new Promise((r) => setImmediate(r));
     expect(seen).toEqual([4]);
+  });
+
+  it("emits an append that lands while a read loads the session, not the history it re-reads (Codex P2, PR #8)", async () => {
+    const seen: number[] = [];
+    registry.on("event", (e: { sessionId: string; seq: number }) => {
+      if (e.sessionId === "big") seen.push(e.seq);
+    });
+    const loading = registry.fullHistory("tracecap", "big");
+    await new Promise((r) => setImmediate(r));
+    appendFileSync(path.join(traceDir, "big", "events.jsonl"), line("big", MAX_EVENTS * 2 + 1) + "\n");
+    await loading;
+    expect(seen).toEqual([MAX_EVENTS * 2 + 1]);
+  });
+
+  it("emits stream lines appended since the session was announced, and only those", async () => {
+    const streamPath = path.join(traceDir, "live", "eventstream.jsonl");
+    const s = streamLine;
+    const seen: string[] = [];
+    registry.on("event", (e: { sessionId: string; kind: string; seq: number }) => {
+      if (e.sessionId === "live") seen.push(`${e.kind}:${e.seq}`);
+    });
+    appendFileSync(streamPath, s(1) + s(2)); // after the boot index: new; line 0 was indexed
+    await registry.fullHistory("tracecap", "live");
+    expect(seen).toEqual(["stream:1", "stream:2"]);
+    // Released, then re-read with one more line: only that line is new.
+    const internals = registry as unknown as { sessions: Map<string, unknown>; release: (s: unknown) => void };
+    internals.release(internals.sessions.get("tracecap:live"));
+    appendFileSync(streamPath, s(3));
+    await registry.fullHistory("tracecap", "live");
+    expect(seen).toEqual(["stream:1", "stream:2", "stream:3"]);
   });
 });
